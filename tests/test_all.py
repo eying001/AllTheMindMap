@@ -24,8 +24,15 @@ class ConversionTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         OUT.mkdir(parents=True, exist_ok=True)
         write_document(sample_doc(), str(OUT / "sample.opml"), "opml")
-        subprocess.run([sys.executable, str(ROOT / "tests" / "make_samples.py")], check=True,
-                       capture_output=True)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "make_samples.py")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if result.returncode:
+            raise RuntimeError(
+                "make_samples.py failed\n"
+                f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+            )
 
     def test_read_every_format(self) -> None:
         for fmt in READABLE:
