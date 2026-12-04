@@ -1720,9 +1720,17 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
-def run_gui(argv: list[str] | None = None) -> int:
+def run_gui(argv: list[str] | None = None,
+            files: list[str] | tuple[str, ...] | None = None) -> int:
     app = QApplication(argv or sys.argv)
     fonts.ensure_bundled_font()
     window = MainWindow()
     window.show()
+    for path in files or ():
+        try:
+            window.open_file(str(path))
+        except Exception as exc:  # noqa: BLE001 - 单个文件失败不应阻止启动
+            window.statusBar().showMessage(f"打开失败: {path}: {exc}")
+    window.raise_()
+    window.activateWindow()
     return app.exec()

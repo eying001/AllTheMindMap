@@ -110,9 +110,9 @@ class ConversionTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(ROOT / "main.py"), "-i", str(OUT / "sample.opml"),
                  "-t", "svg,md", "--outdir", tmp],
-                capture_output=True, text=True,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 0, (result.stdout or "") + (result.stderr or ""))
             self.assertTrue((Path(tmp) / "sample.svg").exists())
             self.assertTrue((Path(tmp) / "sample.md").exists())
 
