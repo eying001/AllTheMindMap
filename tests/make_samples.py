@@ -11,6 +11,10 @@ sys.path.insert(0, str(ROOT))
 from mindmap_studio.model import MindNode, MapDocument  # noqa: E402
 from mindmap_studio.registry import WRITABLE, write_document  # noqa: E402
 
+# GitHub Actions 的 Windows 控制台可能不是 UTF-8，避免打印中文时 UnicodeEncodeError
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 OUT = ROOT / "tests" / "samples"
 
 
