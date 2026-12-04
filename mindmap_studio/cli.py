@@ -8,6 +8,10 @@ from pathlib import Path
 from .registry import READABLE, WRITABLE, read_document, write_document
 from .svg_render import render_svg
 
+# GitHub Actions / 非 UTF-8 Windows 控制台也能安全输出中文
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 
 def say(message: str) -> None:
     print(message)
