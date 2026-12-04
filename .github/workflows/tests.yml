@@ -22,4 +22,18 @@ jobs:
       - name: Compile
         run: python -m compileall -q mindmap_studio main.py tests
       - name: Test
-        run: python -m unittest discover -s tests -v
+        shell: bash
+        run: |
+          set +e
+          python -m unittest discover -s tests -v > test-output.txt 2>&1
+          status=$?
+          cat test-output.txt
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "### Test failure"
+              echo '```text'
+              tail -120 test-output.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
