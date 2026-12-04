@@ -39,3 +39,6 @@ release/
 # 本地运行输出
 out/
 *.log
+
+# 示例插件压缩包（保留）
+!examples/plugins/itol_style_plugin.zip
