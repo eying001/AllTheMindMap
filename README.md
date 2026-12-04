@@ -106,7 +106,6 @@ MindMapStudio/
 │   ├── registry.py          # 格式注册与分派
 │   ├── cli.py               # 命令行
 │   ├── gui.py               # PySide6 界面
-│   ├── editor_gui.py        # 节点形状/背景/连线编辑对话框
 │   ├── text_gui.py          # 主题文字格式对话框
 │   ├── fonts.py             # 内置字体注册与本机字体发现
 │   ├── assets/fonts/        # 内置思源黑体与 OFL 说明
