@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 操作系统
+.DS_Store
+Thumbs.db
+
+# 本地插件与运行产物
+plugins/*
+!plugins/.gitkeep
+MindMapStudio-cli.log
+
+# 构建与发布产物
+build/
+dist/
+release/
+*.spec
+*.nsi
+*.exe
+*.msi
+*.zip
+
+# 本地运行输出
+out/
+*.log

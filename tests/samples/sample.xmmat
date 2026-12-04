@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ap:Map xmlns:ap="http://schemas.mindjet.com/MindManager/Application/2003">
+  <ap:OneTopic>
+    <ap:Topic id="1b64792e41e2">
+      <ap:Text PlainText="产品发布计划">产品发布计划</ap:Text>
+      <ap:SubTopics>
+        <ap:Topic id="ef42d1227e0c">
+          <ap:Text PlainText="市场调研">市场调研</ap:Text>
+          <ap:SubTopics>
+            <ap:Topic id="ec4a13757202">
+              <ap:Text PlainText="竞品分析">竞品分析</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="b99ff6f89843">
+              <ap:Text PlainText="用户访谈">用户访谈</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="54b2d492c994">
+              <ap:Text PlainText="问卷设计">问卷设计</ap:Text>
+            </ap:Topic>
+          </ap:SubTopics>
+        </ap:Topic>
+        <ap:Topic id="2fa14150ee08">
+          <ap:Text PlainText="产品设计">产品设计</ap:Text>
+          <ap:SubTopics>
+            <ap:Topic id="2231235a563e">
+              <ap:Text PlainText="信息架构">信息架构</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="fbd881f0b9d7">
+              <ap:Text PlainText="交互原型">交互原型</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="d713eda80004">
+              <ap:Text PlainText="视觉规范">视觉规范</ap:Text>
+            </ap:Topic>
+          </ap:SubTopics>
+        </ap:Topic>
+        <ap:Topic id="85d2c864eb0b">
+          <ap:Text PlainText="研发实现">研发实现</ap:Text>
+          <ap:SubTopics>
+            <ap:Topic id="5224ac48baa6">
+              <ap:Text PlainText="前端开发">前端开发</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="faf3d731f8ab">
+              <ap:Text PlainText="后端接口">后端接口</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="420b30555b01">
+              <ap:Text PlainText="联调测试">联调测试</ap:Text>
+            </ap:Topic>
+          </ap:SubTopics>
+        </ap:Topic>
+        <ap:Topic id="0438a64ba0a4">
+          <ap:Text PlainText="上线运营">上线运营</ap:Text>
+          <ap:SubTopics>
+            <ap:Topic id="2059e3eec374">
+              <ap:Text PlainText="灰度发布">灰度发布</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="59c53bd3a4a1">
+              <ap:Text PlainText="数据监控">数据监控</ap:Text>
+            </ap:Topic>
+            <ap:Topic id="fe862b7497ef">
+              <ap:Text PlainText="复盘总结">复盘总结</ap:Text>
+            </ap:Topic>
+          </ap:SubTopics>
+        </ap:Topic>
+      </ap:SubTopics>
+    </ap:Topic>
+  </ap:OneTopic>
+</ap:Map>

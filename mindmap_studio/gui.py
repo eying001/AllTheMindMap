@@ -1,0 +1,1728 @@
+"""PySide6 图形界面：矢量预览、节点选中、颜色编辑与格式导出。"""
+from __future__ import annotations
+
+import sys
+import time
+from copy import deepcopy
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QRectF, Qt, QPointF, QSettings, QItemSelectionModel
+from PySide6.QtGui import QAction, QActionGroup, QColor, QImage, QPainter, QPen
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtSvgWidgets import QGraphicsSvgItem
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox,
+    QFileDialog, QGraphicsItem, QGraphicsRectItem,
+    QGraphicsScene, QGraphicsView, QHeaderView,
+    QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+    QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QToolBar, QTreeWidget,
+    QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
+)
+
+from . import __version__, editing, fonts
+from .layout import LayoutResult
+from .model import MapDocument, MindNode
+from .plugins import plugin_manager
+from .plugins.json_plugins import load_json_plugin
+from .registry import WRITABLE, file_filter, read_document, write_document
+from .svg_render import render_svg
+
+
+class MindMapView(QGraphicsView):
+    """支持滚轮缩放、拖拽平移、节点拖动与点击选中的矢量画布。"""
+
+    def __init__(self, owner: "MainWindow") -> None:
+        super().__init__()
+        self.owner = owner
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self._press_pos: QPointF | None = None
+        self._drag_node = None
+        self._drag_start_scene: QPointF | None = None
+        self._drag_offset = (0.0, 0.0)
+        self._drag_snapshot = None
+        self._drag_moved = False
+        self._last_drag_refresh = 0.0
+        self.setAcceptDrops(True)
+
+    # ------------------------------ 命中测试 ------------------------------
+    def node_at(self, scene_pos: QPointF):
+        result = self.owner.layout_result
+        if result is None:
+            return None
+        for item in reversed(result.nodes):
+            x, y, w, h = item.rect
+            if x <= scene_pos.x() <= x + w and y <= scene_pos.y() <= y + h:
+                return item.node
+        return None
+
+    # ------------------------------ 鼠标交互 ------------------------------
+    def mousePressEvent(self, event) -> None:
+        self._press_pos = event.position()
+        additive = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if (event.button() == Qt.MouseButton.LeftButton
+                and not additive
+                and plugin_manager.editor_node_drag() and self.owner.doc is not None):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            node = self.node_at(scene_pos)
+            if node is not None:
+                self._drag_node = node
+                self._drag_start_scene = scene_pos
+                self._drag_offset = (float(node.offset_x or 0.0),
+                                     float(node.offset_y or 0.0))
+                self._drag_snapshot = deepcopy(self.owner.doc)
+                self._drag_moved = False
+                self._last_drag_refresh = 0.0
+                self.setDragMode(QGraphicsView.DragMode.NoDrag)
+                self.owner.select_node(node)
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_node is not None and self._drag_start_scene is not None:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            delta = scene_pos - self._drag_start_scene
+            if abs(delta.x()) + abs(delta.y()) > 2:
+                self._drag_moved = True
+            self._drag_node.offset_x = self._drag_offset[0] + delta.x()
+            self._drag_node.offset_y = self._drag_offset[1] + delta.y()
+            now = time.monotonic()
+            # 节流重绘，拖动大图时不至于卡顿；松手时再保证一次最终重绘
+            if now - self._last_drag_refresh > 0.03:
+                self._last_drag_refresh = now
+                self.owner.refresh_scene()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_node is not None:
+            node = self._drag_node
+            if self._drag_moved:
+                self.owner._push_undo(self._drag_snapshot)
+                self.owner.modified = True
+                self.owner.refresh_scene()
+                self.owner.statusBar().showMessage(f"已移动节点：{node.title}")
+            else:
+                self.owner.select_node(node)
+            self._drag_node = None
+            self._drag_snapshot = None
+            self._drag_moved = False
+            self._press_pos = None
+            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+            return
+        if (self._press_pos is not None and event.button() == Qt.MouseButton.LeftButton
+                and (event.position() - self._press_pos).manhattanLength() < 5):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            additive = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            self.owner.select_at(scene_pos, additive=additive)
+        super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        factor = 1.18 if event.angleDelta().y() > 0 else 1 / 1.18
+        self.scale(factor, factor)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        scene_pos = self.mapToScene(event.position().toPoint())
+        layout_result = self.owner.layout_result
+        if layout_result is not None:
+            for item in reversed(layout_result.nodes):
+                x, y, w, h = item.rect
+                if x <= scene_pos.x() <= x + w and y <= scene_pos.y() <= y + h:
+                    self.owner.rename_node(item.node)
+                    return
+        super().mouseDoubleClickEvent(event)
+
+    def contextMenuEvent(self, event) -> None:
+        scene_pos = self.mapToScene(event.pos())
+        node = self.node_at(scene_pos)
+        owner = self.owner
+        if node is not None:
+            if node.id not in owner.selected_ids:
+                owner.select_node(node)
+            menu = owner.build_node_context_menu(node)
+        else:
+            menu = owner.build_background_context_menu()
+        menu.exec(event.globalPos())
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        for url in event.mimeData().urls():
+            if url.isLocalFile():
+                path = url.toLocalFile()
+                if path.lower().endswith(".json"):
+                    self.owner.install_plugin_file(path)
+                else:
+                    self.owner.open_file(path)
+                break
+        event.acceptProposedAction()
+
+
+class PluginDropArea(QLabel):
+    """插件窗口中的拖放安装区域。"""
+
+    def __init__(self, dialog: "PluginDialog") -> None:
+        super().__init__("把 .json 插件文件拖到这里安装，或点击下方“安装插件…”")
+        self.dialog = dialog
+        self.setAcceptDrops(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumHeight(66)
+        self.setStyleSheet(
+            "QLabel{border:2px dashed #94A3B8;border-radius:8px;"
+            "padding:12px;color:#475569;background:#F8FAFC;}"
+        )
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls() and any(
+            url.toLocalFile().lower().endswith(".json")
+            for url in event.mimeData().urls() if url.isLocalFile()
+        ):
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        for url in event.mimeData().urls():
+            if url.isLocalFile() and url.toLocalFile().lower().endswith(".json"):
+                self.dialog.install_plugin(url.toLocalFile())
+                break
+        event.acceptProposedAction()
+
+
+class PluginDialog(QDialog):
+    """查看插件、加载错误，并临时启用/禁用插件。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("插件管理")
+        self.resize(920, 460)
+        self.reload_requested = False
+        self._populating = False
+
+        layout = QVBoxLayout(self)
+        self.drop_area = PluginDropArea(self)
+        layout.addWidget(self.drop_area)
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        self.table = QTableWidget(0, 7, self)
+        self.table.setHorizontalHeaderLabels(
+            ["启用", "名称", "类型", "版本", "说明", "扩展名/优先级", "来源"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.itemChanged.connect(self.on_item_changed)
+        layout.addWidget(self.table)
+
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        layout.addWidget(self.error_label)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        install_button = QPushButton("安装插件…", self)
+        reload_button = QPushButton("重新加载插件", self)
+        buttons.addButton(install_button, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(reload_button, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.rejected.connect(self.reject)
+        install_button.clicked.connect(self.choose_plugin)
+        reload_button.clicked.connect(self.reload_plugins)
+        layout.addWidget(buttons)
+        self.populate()
+
+    def populate(self) -> None:
+        self._populating = True
+        rows = plugin_manager.snapshot()
+        self.table.setRowCount(len(rows))
+        for row_index, row in enumerate(rows):
+            flag = QTableWidgetItem()
+            flag.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            flag.setCheckState(
+                Qt.CheckState.Checked if row["enabled"] == "true" else Qt.CheckState.Unchecked
+            )
+            self.table.setItem(row_index, 0, flag)
+            for column, key in enumerate(
+                ("name", "kind", "version", "description", "detail", "source"), start=1
+            ):
+                self.table.setItem(row_index, column, QTableWidgetItem(row[key]))
+        errors = plugin_manager.errors
+        self.error_label.setText(
+            "加载错误：" + "；".join(errors) if errors else "没有加载错误。"
+        )
+        self._populating = False
+
+    def on_item_changed(self, item: QTableWidgetItem) -> None:
+        if self._populating or item.column() != 0:
+            return
+        name_item = self.table.item(item.row(), 1)
+        if name_item is None:
+            return
+        name = name_item.text()
+        enabled = item.checkState() == Qt.CheckState.Checked
+        plugin_manager.set_enabled(name, enabled)
+
+        settings = QSettings("MindMapStudio", "MindMapStudio")
+        raw = settings.value("plugins/disabled", [])
+        disabled = [str(value) for value in raw] if isinstance(raw, (list, tuple)) else []
+        if enabled:
+            disabled = [value for value in disabled if value != name]
+        elif name not in disabled:
+            disabled.append(name)
+        settings.setValue("plugins/disabled", disabled)
+        self.reload_requested = True
+
+    def choose_plugin(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择插件 JSON", "", "插件 JSON (*.json);;所有文件 (*.*)"
+        )
+        if path:
+            self.install_plugin(path)
+
+    def install_plugin(self, path: str) -> None:
+        """校验、安装并立即加载一个 JSON 插件。"""
+        try:
+            plugin = load_json_plugin(path)
+            target = plugin_manager.target_path(plugin.name)
+            overwrite = False
+            if target.exists():
+                answer = QMessageBox.question(
+                    self, "插件已存在",
+                    f"插件“{plugin.name}”已安装，是否覆盖？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                overwrite = True
+            installed, installed_plugin = plugin_manager.install(path, overwrite=overwrite)
+            apply_disabled_plugins()
+            self.populate()
+            self.reload_requested = True
+            self.status_label.setText(
+                f"已安装并加载：{installed_plugin.name} → {installed}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "插件安装失败", f"{type(exc).__name__}: {exc}")
+            self.status_label.setText(f"安装失败：{exc}")
+
+    def reload_plugins(self) -> None:
+        plugin_manager.load_all(force=True)
+        apply_disabled_plugins()
+        self.populate()
+        self.reload_requested = True
+
+
+def apply_disabled_plugins() -> None:
+    """把用户禁用的插件状态应用到全局插件管理器。"""
+    settings = QSettings("MindMapStudio", "MindMapStudio")
+    raw = settings.value("plugins/disabled", [])
+    names = [str(value) for value in raw] if isinstance(raw, (list, tuple)) else []
+    for name in names:
+        plugin_manager.set_enabled(name, False)
+
+
+
+class DocumentTab(QWidget):
+    """一个打开文件的独立工作区：画布、大纲、撤销栈与文档状态。"""
+
+    def __init__(self, owner: "MainWindow") -> None:
+        super().__init__()
+        self.owner = owner
+        self.doc = None
+        self.layout_result = None
+        self.current_path = ""
+        self.selected_id = ""
+        self.selected_ids: set[str] = set()
+        self.modified = False
+        #: 新建文档的默认保存格式（新建空白导图为 opml）
+        self.default_format = "opml"
+        self.undo_stack: list = []
+        self.redo_stack: list = []
+        self.highlights: list[QGraphicsRectItem] = []
+        self.svg_renderer: QSvgRenderer | None = None
+
+        self.scene = QGraphicsScene(self)
+        self.scene.setBackgroundBrush(QColor("#FAFBFD"))
+        self.view = MindMapView(owner)
+        self.view.setScene(self.scene)
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderLabels(["主题", "ID"])
+        self.tree.setColumnWidth(0, 175)
+        self.tree.setColumnWidth(1, 72)
+        self.tree.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.itemClicked.connect(owner.on_tree_clicked)
+        self.tree.itemChanged.connect(owner.on_tree_item_changed)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(owner.on_tree_context_menu)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        left = QWidget(splitter)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(6, 6, 0, 6)
+        left_layout.addWidget(QLabel("主题大纲（点击定位节点）"))
+        left_layout.addWidget(self.tree)
+        splitter.addWidget(left)
+        splitter.addWidget(self.view)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([300, 900])
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(splitter)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle(f"MindMapStudio - 多格式思维导图转换器 v{__version__}")
+        self.resize(1250, 820)
+        fonts.ensure_bundled_font()
+        self._updating_tree = False
+        self._suppress_undo = False
+        apply_disabled_plugins()
+        self._build_ui()
+        self.setAcceptDrops(True)
+        self.statusBar().showMessage("欢迎使用！可打开文件，或将思维导图文件拖入窗口。")
+
+    # ------------------------------ 当前选项卡状态 ------------------------------
+    def _current_tab(self) -> "DocumentTab | None":
+        tabs = getattr(self, "tabs", None)
+        if tabs is None or tabs.count() == 0:
+            return None
+        return tabs.currentWidget()
+
+    @property
+    def doc(self):
+        tab = self._current_tab()
+        return tab.doc if tab is not None else None
+
+    @doc.setter
+    def doc(self, value) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.doc = value
+
+    @property
+    def layout_result(self):
+        tab = self._current_tab()
+        return tab.layout_result if tab is not None else None
+
+    @layout_result.setter
+    def layout_result(self, value) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.layout_result = value
+
+    @property
+    def current_path(self) -> str:
+        tab = self._current_tab()
+        return tab.current_path if tab is not None else ""
+
+    @current_path.setter
+    def current_path(self, value: str) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.current_path = value or ""
+            self._update_tab_title(tab)
+
+    @property
+    def selected_id(self) -> str:
+        tab = self._current_tab()
+        return tab.selected_id if tab is not None else ""
+
+    @selected_id.setter
+    def selected_id(self, value: str) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.selected_id = value or ""
+
+    @property
+    def selected_ids(self) -> set[str]:
+        tab = self._current_tab()
+        return tab.selected_ids if tab is not None else set()
+
+    @selected_ids.setter
+    def selected_ids(self, value) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.selected_ids = {str(item) for item in value}
+
+    @property
+    def modified(self) -> bool:
+        tab = self._current_tab()
+        return bool(tab.modified) if tab is not None else False
+
+    @modified.setter
+    def modified(self, value: bool) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.modified = bool(value)
+            self._update_tab_title(tab)
+
+    @property
+    def undo_stack(self) -> list:
+        tab = self._current_tab()
+        return tab.undo_stack if tab is not None else []
+
+    @undo_stack.setter
+    def undo_stack(self, value: list) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.undo_stack = value
+
+    @property
+    def redo_stack(self) -> list:
+        tab = self._current_tab()
+        return tab.redo_stack if tab is not None else []
+
+    @redo_stack.setter
+    def redo_stack(self, value: list) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.redo_stack = value
+
+    @property
+    def scene(self):
+        tab = self._current_tab()
+        return tab.scene if tab is not None else None
+
+    @property
+    def view(self):
+        tab = self._current_tab()
+        return tab.view if tab is not None else None
+
+    @property
+    def tree(self):
+        tab = self._current_tab()
+        return tab.tree if tab is not None else None
+
+    @property
+    def svg_renderer(self):
+        tab = self._current_tab()
+        return tab.svg_renderer if tab is not None else None
+
+    @svg_renderer.setter
+    def svg_renderer(self, value) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.svg_renderer = value
+
+    def _update_tab_title(self, tab: "DocumentTab | None" = None) -> None:
+        tab = tab or self._current_tab()
+        if tab is None or getattr(self, "tabs", None) is None:
+            return
+        index = self.tabs.indexOf(tab)
+        if index < 0:
+            return
+        name = Path(tab.current_path).name if tab.current_path else "未命名"
+        display = f"* {name}" if tab.modified else name
+        self.tabs.setTabText(index, display)
+        tip = tab.current_path or "尚未保存的导图"
+        self.tabs.setTabToolTip(index, f"{tip}（未保存）" if tab.modified else tip)
+        if tab is self._current_tab():
+            # 星号只放在选项卡上；窗口标题保持软件名 + 文件名，不放未保存标记
+            self.setWindowTitle(f"MindMapStudio - {name}")
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index < 0:
+            self.setWindowTitle(
+                f"MindMapStudio - 多格式思维导图转换器 v{__version__}"
+            )
+            self.sync_editor_actions()
+            if getattr(self, "empty_hint", None) is not None:
+                self.empty_hint.setGeometry(self.tabs.rect())
+                self.empty_hint.show()
+                self.empty_hint.raise_()
+            return
+        if getattr(self, "empty_hint", None) is not None:
+            self.empty_hint.hide()
+        tab = self.tabs.widget(index)
+        self._update_tab_title(tab)
+        self._sync_font_combo()
+        self.sync_editor_actions()
+        if tab is not None and tab.doc is not None:
+            name = Path(tab.current_path).name if tab.current_path else "未命名"
+            self.statusBar().showMessage(
+                f"当前文件: {name} · {tab.doc.node_count} 个主题"
+            )
+
+    def _new_tab(self) -> "DocumentTab":
+        tab = DocumentTab(self)
+        if getattr(self, "empty_hint", None) is not None:
+            self.empty_hint.hide()
+        index = self.tabs.addTab(tab, "未命名")
+        self.tabs.setCurrentIndex(index)
+        self._update_tab_title(tab)
+        return tab
+
+    def _confirm_close(self, tab: "DocumentTab") -> bool:
+        if tab is None or not tab.modified:
+            return True
+        self.tabs.setCurrentWidget(tab)
+        name = Path(tab.current_path).name if tab.current_path else "未命名导图"
+        answer = QMessageBox.question(
+            self, "关闭文件",
+            f"“{name}”有未保存的修改，是否保存？",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        if answer == QMessageBox.StandardButton.Save:
+            self.action_save()
+            return not tab.modified
+        return True
+
+    def close_current_tab(self) -> None:
+        self.close_tab(self.tabs.currentIndex())
+
+    def _tab_context_menu(self, pos) -> None:
+        index = self.tabs.tabBar().tabAt(pos)
+        menu = QMenu(self)
+        if index >= 0:
+            menu.addAction("关闭当前标签", lambda: self.close_tab(index))
+            menu.addAction("关闭其他标签", lambda: self.close_other_tabs(index))
+            menu.addAction("关闭全部标签", self.close_all_tabs)
+            menu.addSeparator()
+        menu.addAction("新建空白导图", self.new_document)
+        menu.addAction("打开文件…", self.action_open)
+        menu.exec(self.tabs.mapToGlobal(pos))
+
+    def close_other_tabs(self, keep_index: int) -> None:
+        for index in reversed([i for i in range(self.tabs.count()) if i != keep_index]):
+            if not self.close_tab(index):
+                return
+
+    def close_all_tabs(self) -> None:
+        for index in reversed(range(self.tabs.count())):
+            if not self.close_tab(index):
+                return
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if getattr(self, "empty_hint", None) is not None:
+            self.empty_hint.setGeometry(self.tabs.rect())
+
+    def close_tab(self, index: int) -> bool:
+        tab = self.tabs.widget(index)
+        if tab is None or not self._confirm_close(tab):
+            return False
+        self.tabs.removeTab(index)
+        tab.deleteLater()
+        if self.tabs.count() == 0:
+            self.statusBar().showMessage("所有选项卡已关闭 · Ctrl+N 新建或 Ctrl+O 打开文件")
+        return True
+
+    def refresh_all_tabs(self) -> None:
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if tab is not None and tab.doc is not None:
+                self._render_tab(tab)
+
+    def _populate_font_combo(self) -> None:
+        self._updating_font = True
+        try:
+            self.font_combo.clear()
+            builtin = fonts.bundled_family()
+            self.font_combo.addItem("跟随主题 / 默认", "")
+            self.font_combo.addItem(f"内置 · {builtin}", builtin)
+            for family in fonts.available_families():
+                if family == builtin:
+                    continue
+                self.font_combo.addItem(family, family)
+        finally:
+            self._updating_font = False
+
+    def _sync_font_combo(self) -> None:
+        if not hasattr(self, "font_combo"):
+            return
+        doc = self.doc
+        requested = str(doc.meta.get("font_family") or "") if doc is not None else ""
+        builtin = fonts.bundled_family()
+        target = requested or ""
+        index = self.font_combo.findData(target)
+        if index < 0:
+            self.font_combo.addItem(f"{requested}（本机缺失）", requested)
+            index = self.font_combo.count() - 1
+        self._updating_font = True
+        try:
+            self.font_combo.setCurrentIndex(max(0, index))
+        finally:
+            self._updating_font = False
+
+    def _font_changed(self, index: int) -> None:
+        if self._updating_font or index < 0 or self.doc is None:
+            return
+        family = str(self.font_combo.itemData(index) or "")
+        current = str(self.doc.meta.get("font_family") or "")
+        if family == current:
+            return
+        self._push_undo()
+        if not family:
+            self.doc.meta.pop("font_family", None)
+            display = "跟随主题"
+        else:
+            self.doc.meta["font_family"] = family
+            display = fonts.resolve_family(family)
+        self.modified = True
+        self.refresh_scene()
+        self.statusBar().showMessage(f"已切换导图字体：{display}")
+
+    def _build_ui(self) -> None:
+        toolbar = QToolBar("主工具栏")
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+        actions = [
+            ("新建", "Ctrl+N", self.new_document),
+            ("打开", "Ctrl+O", self.action_open),
+            ("撤销", "Ctrl+Z", self.undo),
+            ("重做", "Ctrl+Y", self.redo),
+            ("保存", "Ctrl+S", self.action_save),
+            ("导出…", "Ctrl+Shift+S", self.action_export),
+            ("适应窗口", "F5", self.action_fit),
+            ("放大", "Ctrl++", self.action_zoom_in),
+            ("缩小", "Ctrl+-", self.action_zoom_out),
+        ]
+        for text, shortcut, slot in actions:
+            act = QAction(text, self)
+            act.setShortcut(shortcut)
+            act.triggered.connect(slot)
+            toolbar.addAction(act)
+        toolbar.addSeparator()
+        self.fill_button = QAction("填充颜色", self)
+        self.fill_button.triggered.connect(lambda: self.edit_color("fill"))
+        self.border_button = QAction("边框颜色", self)
+        self.border_button.triggered.connect(lambda: self.edit_color("border"))
+        reset = QAction("恢复默认配色", self)
+        reset.triggered.connect(self.reset_colors)
+        toolbar.addAction(self.fill_button)
+        toolbar.addAction(self.border_button)
+        toolbar.addAction(reset)
+        toolbar.addSeparator()
+
+        edit_actions = [
+            ("添加子节点", "Tab", self.add_child),
+            ("添加同级", "Enter", self.add_sibling),
+            ("重命名", "F2", self.rename_selected),
+            ("删除主题", "Delete", self.delete_node),
+            ("上移", "Ctrl+Up", lambda: self.move_node(-1)),
+            ("下移", "Ctrl+Down", lambda: self.move_node(1)),
+        ]
+        for text, shortcut, slot in edit_actions:
+            act = QAction(text, self)
+            act.setShortcut(shortcut)
+            act.triggered.connect(slot)
+            toolbar.addAction(act)
+
+        self.format_combo = QComboBox()
+        self.format_combo.addItems([f for f in WRITABLE if f != "markdown"])
+        toolbar.addWidget(QLabel("  导出格式:"))
+        toolbar.addWidget(self.format_combo)
+        quick = QAction("快速导出", self)
+        quick.triggered.connect(self.action_export)
+        toolbar.addAction(quick)
+
+        font_bar = QToolBar("文本字体", self)
+        font_bar.setMovable(False)
+        font_bar.addWidget(QLabel("  文本字体:"))
+        self._updating_font = False
+        self.font_combo = QComboBox(self)
+        self.font_combo.setMinimumWidth(240)
+        self.font_combo.setMaxVisibleItems(30)
+        self.font_combo.setToolTip("选择整张导图的文字字体；内置思源黑体随软件分发")
+        self._populate_font_combo()
+        self.font_combo.currentIndexChanged.connect(self._font_changed)
+        font_bar.addWidget(self.font_combo)
+        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, font_bar)
+
+        self.tabs = QTabWidget(self)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabs.customContextMenuRequested.connect(self._tab_context_menu)
+        self.setCentralWidget(self.tabs)
+        self.empty_hint = QLabel(
+            "尚未打开文件\n\nCtrl+N 新建空白导图      Ctrl+O 打开文件", self.tabs
+        )
+        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_hint.setStyleSheet("color: #8A94A6; font-size: 16px; background: #FAFBFD;")
+        self.empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.empty_hint.hide()
+
+        help_bar = QToolBar("说明")
+        self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, help_bar)
+        hint = QLabel("  拖入文件快速导入 · 滚轮缩放 · 拖拽平移 · 双击节点重命名 · Tab添加子节点/Enter同级/Delete删除 · Ctrl+S保存回原格式 · 插件JSON拖到插件窗口安装")
+        help_bar.addWidget(hint)
+
+        menu = self.menuBar().addMenu("文件")
+        menu.addAction("新建空白导图", self.new_document)
+        menu.addAction("打开…", self.action_open)
+        close_tab_action = menu.addAction("关闭当前标签", self.close_current_tab)
+        close_tab_action.setShortcut("Ctrl+W")
+        menu.addAction("保存", self.action_save)
+        menu.addAction("导出…", self.action_export)
+        menu.addSeparator()
+        menu.addAction("导出 PNG 图片…", self.action_export_png)
+        menu.addSeparator()
+        menu.addAction("退出", self.close)
+        edit_menu = self.menuBar().addMenu("编辑")
+        edit_menu.addAction("撤销", self.undo)
+        edit_menu.addAction("重做", self.redo)
+        edit_menu.addSeparator()
+        edit_menu.addAction("添加子节点", self.add_child)
+        edit_menu.addAction("添加同级主题", self.add_sibling)
+        edit_menu.addAction("重命名主题", self.rename_selected)
+        edit_menu.addAction("删除主题", self.delete_node)
+        edit_menu.addAction("上移", lambda: self.move_node(-1))
+        edit_menu.addAction("下移", lambda: self.move_node(1))
+        edit_menu.addSeparator()
+        edit_menu.addAction("填充颜色", lambda: self.edit_color("fill"))
+        edit_menu.addAction("边框颜色", lambda: self.edit_color("border"))
+        edit_menu.addAction("恢复默认配色", self.reset_colors)
+        edit_menu.addSeparator()
+        self.shape_action = QAction("节点形状…", self)
+        self.shape_action.setShortcut("Ctrl+Shift+F")
+        self.shape_action.triggered.connect(self.edit_shape)
+        edit_menu.addAction(self.shape_action)
+        self.routing_menu = edit_menu.addMenu("连线方式")
+        self.routing_group = QActionGroup(self)
+        self.routing_group.setExclusive(True)
+        self.routing_actions: dict[str, QAction] = {}
+        for label, mode in (("贝塞尔曲线", "bezier"), ("直角折线", "orthogonal")):
+            act = QAction(label, self, checkable=True)
+            act.setData(mode)
+            act.triggered.connect(lambda checked=False, m=mode: self.set_edge_routing(m))
+            self.routing_group.addAction(act)
+            self.routing_menu.addAction(act)
+            self.routing_actions[mode] = act
+        self.plugin_menu = self.menuBar().addMenu("插件")
+        self.plugin_menu.addAction("插件管理…", self.action_plugins)
+        self.reload_action = self.plugin_menu.addAction("重新加载插件", self.reload_plugins)
+        self._plugin_actions: list[QAction] = []
+        self.sync_plugin_actions()
+        about_menu = self.menuBar().addMenu("帮助")
+        about_menu.addAction("关于与支持格式", self.action_about)
+        self.setStatusBar(QStatusBar())
+        self._new_tab()
+        self.sync_editor_actions()
+
+    # ------------------------------ 文件操作 ------------------------------
+
+    def contextMenuEvent(self, event) -> None:
+        scene_pos = self.mapToScene(event.pos())
+        node = self.node_at(scene_pos)
+        owner = self.owner
+        if node is not None:
+            if node.id not in owner.selected_ids:
+                owner.select_node(node)
+            menu = owner.build_node_context_menu(node)
+        else:
+            menu = owner.build_background_context_menu()
+        menu.exec(event.globalPos())
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        """拖入导图文件立即打开；拖入插件 JSON 则打开插件窗口并安装。"""
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            path = url.toLocalFile()
+            if path.lower().endswith(".json"):
+                self.install_plugin_file(path)
+            else:
+                self.open_file(path)
+            break
+        event.acceptProposedAction()
+
+    def install_plugin_file(self, path: str) -> None:
+        dialog = PluginDialog(self)
+        dialog.install_plugin(path)
+        dialog.exec()
+        if dialog.reload_requested:
+            self.sync_plugin_actions()
+            self.refresh_formats()
+            self.refresh_all_tabs()
+
+    def open_file(self, path: str) -> None:
+        try:
+            doc = read_document(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "打开失败", f"{type(exc).__name__}: {exc}")
+            return
+        if not doc.meta.get("font_family"):
+            doc.meta["font_family"] = fonts.bundled_family()
+        resolved = str(Path(path).resolve())
+        # 同一文件已经打开时直接切到对应选项卡
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if tab is not None and tab.current_path:
+                try:
+                    if str(Path(tab.current_path).resolve()) == resolved:
+                        self.tabs.setCurrentIndex(index)
+                        return
+                except OSError:
+                    pass
+        tab = self._current_tab()
+        if tab is None or tab.doc is not None or tab.current_path or tab.modified:
+            tab = self._new_tab()
+        else:
+            self.tabs.setCurrentWidget(tab)
+        self.doc = doc
+        tab.default_format = Path(path).suffix.lstrip(".").lower() or "opml"
+        self.current_path = path
+        self.modified = False
+        self.selected_id = ""
+        self.selected_ids.clear()
+        self.refresh_scene(fit=True)
+        self.populate_tree()
+        self._sync_font_combo()
+        self.sync_editor_actions()
+        self._update_tab_title(tab)
+        self.statusBar().showMessage(
+            f"已打开 {Path(path).name} · 来源格式: {doc.source_format} · 共 {doc.node_count} 个主题"
+        )
+
+    def action_open(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "打开思维导图", "", file_filter())
+        if path:
+            self.open_file(path)
+
+    def new_document(self) -> None:
+        """新建空白树状图；默认保存格式为 OPML。"""
+        tab = self._current_tab()
+        if tab is None or tab.doc is not None or tab.current_path or tab.modified:
+            tab = self._new_tab()
+        tab.default_format = "opml"
+        self.doc = MapDocument(
+            root=MindNode(title="中心主题"), title="未命名", source_format="opml"
+        )
+        self.doc.meta["font_family"] = fonts.bundled_family()
+        self.current_path = ""
+        self.modified = True
+        self.selected_id = ""
+        self.refresh_scene(fit=True)
+        self.populate_tree()
+        self._sync_font_combo()
+        self.select_node(self.doc.root)
+        self._update_tab_title(tab)
+        self.statusBar().showMessage("已新建空白导图 · 默认保存格式为 OPML")
+
+    def _save_new_document(self) -> bool:
+        """保存尚未落盘的新建文档；默认使用该选项卡的 default_format（OPML）。"""
+        if self.doc is None:
+            return False
+        tab = self._current_tab()
+        default_format = str(getattr(tab, "default_format", "opml") or "opml").lower()
+        if default_format not in WRITABLE:
+            default_format = "opml"
+        initial = f"未命名.{default_format}"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存思维导图", initial,
+            f"{default_format.upper()} 文件 (*.{default_format});;所有文件 (*.*)",
+        )
+        if not path:
+            return False
+        fmt = Path(path).suffix.lstrip(".").lower()
+        if not fmt:
+            path = f"{path}.{default_format}"
+            fmt = default_format
+        if fmt not in WRITABLE:
+            fmt = default_format
+            path = str(Path(path).with_suffix(f".{fmt}"))
+        try:
+            write_document(self.doc, path, fmt)
+            self.current_path = path
+            self.modified = False
+            self.statusBar().showMessage(f"已保存: {path}")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "保存失败", str(exc))
+            return False
+
+    def action_save(self) -> None:
+        if self.doc is None:
+            return
+        if not self.current_path:
+            self._save_new_document()
+            return
+        fmt = Path(self.current_path).suffix.lstrip(".").lower()
+        if fmt not in WRITABLE:
+            self.action_export()
+            return
+        try:
+            write_document(self.doc, self.current_path, fmt)
+            self.modified = False
+            self.statusBar().showMessage(f"已保存: {self.current_path}")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "保存失败", str(exc))
+
+    def action_export(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "提示", "请先打开一个思维导图文件。")
+            return
+        fmt = self.format_combo.currentText()
+        default = Path(self.current_path).stem + "." + fmt if self.current_path else "mindmap." + fmt
+        path, _ = QFileDialog.getSaveFileName(self, f"导出为 {fmt.upper()}", default,
+                                              f"{fmt.upper()} 文件 (*.{fmt});;所有文件 (*.*)")
+        if not path:
+            return
+        try:
+            if fmt == "svg":
+                svg, _ = render_svg(self.doc)
+                Path(path).write_text(svg, encoding="utf-8")
+            else:
+                write_document(self.doc, path, fmt)
+            if not self.current_path:
+                self.current_path = path
+            self.statusBar().showMessage(f"已导出: {path}")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导出失败", f"{type(exc).__name__}: {exc}")
+
+    def action_export_png(self) -> None:
+        if self.doc is None or self.layout_result is None:
+            QMessageBox.information(self, "提示", "请先打开一个思维导图文件。")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "导出 PNG 图片", "mindmap.png", "PNG (*.png)")
+        if not path:
+            return
+        svg, layout_result = render_svg(self.doc, self.layout_result)
+        renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+        scale = 2
+        image = QImage(int(layout_result.width) * scale, int(layout_result.height) * scale,
+                       QImage.Format.Format_ARGB32)
+        image.fill(QColor("#ffffff"))
+        painter = QPainter(image)
+        renderer.render(painter, QRectF(0, 0, image.width(), image.height()))
+        painter.end()
+        image.save(path)
+        self.statusBar().showMessage(f"已导出 PNG: {path}")
+
+    # ------------------------------ 预览与选择 ------------------------------
+
+    def _render_tab(self, tab: "DocumentTab | None", fit: bool = False) -> None:
+        if tab is None or tab.doc is None:
+            return
+        svg, result = render_svg(tab.doc)
+        tab.layout_result = result
+        # renderer 必须与 QGraphicsSvgItem 同生命周期，否则绘制时会出现悬空指针
+        tab.svg_renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+        tab.scene.clear()
+        tab.highlights = []
+        item = QGraphicsSvgItem()
+        item.setSharedRenderer(tab.svg_renderer)
+        tab.scene.addItem(item)
+        tab.scene.setSceneRect(QRectF(0, 0, result.width, result.height))
+        if tab.selected_id and not tab.selected_ids:
+            tab.selected_ids = {tab.selected_id}
+        for node_id in list(tab.selected_ids):
+            laid = result.by_id.get(node_id)
+            if laid is not None:
+                self._add_highlight_tab(tab, laid.rect)
+        if fit:
+            self._fit_tab(tab)
+
+    def refresh_scene(self, fit: bool = False) -> None:
+        self._render_tab(self._current_tab(), fit)
+
+    def _add_highlight_tab(self, tab: "DocumentTab | None",
+                           rect: tuple[float, float, float, float]) -> None:
+        if tab is None:
+            return
+        x, y, w, h = rect
+        highlight = QGraphicsRectItem(QRectF(x - 4, y - 4, w + 8, h + 8))
+        pen = QPen(QColor("#E4572E"))
+        pen.setWidth(2)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        highlight.setPen(pen)
+        highlight.setZValue(10)
+        highlight.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+        tab.scene.addItem(highlight)
+        tab.highlights.append(highlight)
+
+    def _draw_highlights_tab(self, tab: "DocumentTab | None") -> None:
+        if tab is None or tab.layout_result is None:
+            return
+        for item in list(tab.highlights):
+            tab.scene.removeItem(item)
+        tab.highlights = []
+        for node_id in tab.selected_ids:
+            laid = tab.layout_result.by_id.get(node_id)
+            if laid is not None:
+                self._add_highlight_tab(tab, laid.rect)
+
+    def _fit_tab(self, tab: "DocumentTab | None") -> None:
+        if tab is not None and tab.layout_result is not None and tab.view is not None:
+            rect = QRectF(0, 0, tab.layout_result.width, tab.layout_result.height)
+            tab.view.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def selected_node(self) -> MindNode | None:
+        if self.doc is None or not self.selected_id:
+            return None
+        return self.doc.find(self.selected_id)
+
+    def selected_nodes(self) -> list[MindNode]:
+        if self.doc is None:
+            return []
+        nodes: list[MindNode] = []
+        seen: set[str] = set()
+        ordered = ([self.selected_id] if self.selected_id else []) + list(self.selected_ids)
+        for node_id in ordered:
+            if not node_id or node_id in seen:
+                continue
+            node = self.doc.find(node_id)
+            if node is not None:
+                nodes.append(node)
+                seen.add(node_id)
+        return nodes
+
+    def _tree_item(self, node_id: str) -> QTreeWidgetItem | None:
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while iterator.value() is not None:
+            item = iterator.value()
+            if str(item.data(0, Qt.ItemDataRole.UserRole + 1)) == node_id:
+                return item
+            iterator += 1
+        return None
+
+    def _update_tree_selection(self, tab: "DocumentTab", additive: bool) -> None:
+        if tab is None or tab.tree is None:
+            return
+        model = tab.tree.selectionModel()
+        if model is None:
+            return
+        model.clearSelection()
+        for node_id in tab.selected_ids:
+            item = self._tree_item(node_id)
+            if item is not None:
+                model.select(
+                    tab.tree.indexFromItem(item),
+                    QItemSelectionModel.SelectionFlag.Select
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+        current = self._tree_item(tab.selected_id) if tab.selected_id else None
+        if current is not None:
+            model.setCurrentIndex(
+                tab.tree.indexFromItem(current),
+                QItemSelectionModel.SelectionFlag.NoUpdate,
+            )
+
+    def select_node(self, node: MindNode | None, additive: bool = False) -> None:
+        if node is None:
+            return
+        tab = self._current_tab()
+        if tab is None:
+            return
+        if additive:
+            if node.id in tab.selected_ids:
+                tab.selected_ids.discard(node.id)
+                if tab.selected_id == node.id:
+                    tab.selected_id = next(iter(tab.selected_ids), "")
+            else:
+                tab.selected_ids.add(node.id)
+                tab.selected_id = node.id
+        else:
+            tab.selected_ids = {node.id}
+            tab.selected_id = node.id
+        self._draw_highlights_tab(tab)
+        self._update_tree_selection(tab, additive)
+        count = len(tab.selected_ids)
+        if count > 1:
+            self.statusBar().showMessage(f"已选中 {count} 个主题 · 右键可批量设置格式")
+        elif count == 1:
+            self.statusBar().showMessage(
+                f"选中: {node.title} · 填充 {node.fill or '默认'} · 边框 {node.border or '默认'} "
+                f"· 子节点 {len(node.children)}"
+            )
+        else:
+            self.statusBar().showMessage("未选中主题")
+        self.sync_editor_actions()
+
+    def clear_selection(self) -> None:
+        tab = self._current_tab()
+        if tab is None:
+            return
+        tab.selected_ids.clear()
+        tab.selected_id = ""
+        self._draw_highlights_tab(tab)
+        if tab.tree is not None and tab.tree.selectionModel() is not None:
+            tab.tree.selectionModel().clearSelection()
+        self.sync_editor_actions()
+
+    def select_at(self, pos: QPointF, additive: bool = False) -> None:
+        if self.layout_result is None:
+            return
+        for item in reversed(self.layout_result.nodes):
+            x, y, w, h = item.rect
+            if x <= pos.x() <= x + w and y <= pos.y() <= y + h:
+                self.select_node(item.node, additive=additive)
+                return
+        if not additive:
+            self.clear_selection()
+
+    def on_tree_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
+        node_id = item.data(0, Qt.ItemDataRole.UserRole + 1)
+        if self.doc:
+            modifiers = QApplication.keyboardModifiers()
+            additive = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+            self.select_node(self.doc.find(str(node_id)), additive=additive)
+
+    def on_tree_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        """在大纲中直接编辑主题文字。"""
+        if self._updating_tree or column != 0 or self.doc is None:
+            return
+        node_id = str(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        node = self.doc.find(node_id)
+        if node is None:
+            return
+        title = item.text(0).strip()
+        if not title:
+            item.setText(0, node.title)
+            return
+        if title != node.title:
+            self._push_undo()
+            editing.rename_node(self.doc, node, title)
+            self.modified = True
+            self.refresh_scene()
+            self.select_node(node)
+
+    def populate_tree(self) -> None:
+        self._updating_tree = True
+        self.tree.clear()
+
+        def add(node: MindNode, parent: QTreeWidgetItem | None) -> None:
+            entry = QTreeWidgetItem([node.title, node.id[:8]])
+            entry.setData(0, Qt.ItemDataRole.UserRole + 1, node.id)
+            if node.fill:
+                entry.setBackground(0, QColor(node.fill))
+            if parent is None:
+                self.tree.addTopLevelItem(entry)
+            else:
+                parent.addChild(entry)
+            entry.setExpanded(True)
+            for child in node.children:
+                add(child, entry)
+
+        add(self.doc.root, None)
+        self._updating_tree = False
+
+    # ------------------------------ 编辑操作 ------------------------------
+
+    def _push_undo(self, snapshot=None) -> None:
+        if self._suppress_undo:
+            return
+        self.undo_stack.append(deepcopy(self.doc) if snapshot is None else snapshot)
+        self.redo_stack.clear()
+        if len(self.undo_stack) > 50:
+            self.undo_stack.pop(0)
+
+    def _restore(self, stack_from: list, stack_to: list, message: str) -> None:
+        if not stack_from or self.doc is None:
+            return
+        stack_to.append(deepcopy(self.doc))
+        self.doc = stack_from.pop()
+        if self.selected_id and self.doc.find(self.selected_id) is None:
+            self.selected_id = ""
+        self.selected_ids = {node_id for node_id in self.selected_ids
+                             if self.doc.find(node_id) is not None}
+        if not self.selected_ids and self.selected_id:
+            self.selected_ids = {self.selected_id}
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        if self.selected_id:
+            self.select_node(self.doc.find(self.selected_id))
+        self.statusBar().showMessage(message)
+
+    def undo(self) -> None:
+        self._restore(self.undo_stack, self.redo_stack, "已撤销上一步操作")
+
+    def redo(self) -> None:
+        self._restore(self.redo_stack, self.undo_stack, "已重做操作")
+
+    def _find_parent(self, node: MindNode) -> MindNode | None:
+        if self.doc is None:
+            return None
+
+        def walk(parent: MindNode) -> MindNode | None:
+            for child in parent.children:
+                if child is node:
+                    return parent
+                found = walk(child)
+                if found is not None:
+                    return found
+            return None
+
+        return walk(self.doc.root)
+
+    def _commit_structure_change(self, node: MindNode, rename: bool = False) -> None:
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.select_node(node)
+        if rename:
+            # 新增与随后的重命名算作一步操作，只压入一次撤销快照
+            self._suppress_undo = True
+            try:
+                self.rename_selected()
+            finally:
+                self._suppress_undo = False
+
+    def add_child(self) -> None:
+        if self.doc is None:
+            return
+        parent = self.selected_node() or self.doc.root
+        self._push_undo()
+        node = editing.add_child(self.doc, parent)
+        self._commit_structure_change(node, rename=True)
+
+    def add_child_topic(self, parent: MindNode | None = None) -> None:
+        """右键“新增子级主题”：直接新增默认名为“主题”的子节点。"""
+        if self.doc is None:
+            return
+        parent = parent or self.selected_node() or self.doc.root
+        self._push_undo()
+        node = editing.add_child(self.doc, parent, title="主题")
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.select_node(node)
+        self.statusBar().showMessage(f"已新增子级主题：{node.title}")
+
+    def add_child_topic_dialog(self, parent: MindNode | None = None) -> None:
+        """节点编辑插件启用时：新增子主题并打开样式/文字编辑窗口。"""
+        if self.doc is None:
+            return
+        if not plugin_manager.editor_shape_editing():
+            self.add_child_topic(parent)
+            return
+        parent = parent or self.selected_node() or self.doc.root
+        snapshot = deepcopy(self.doc)
+        node = editing.add_child(self.doc, parent, title="主题")
+        from .editor_gui import ShapeDialog
+
+        dialog = ShapeDialog(self, node, new_topic=True)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            editing.delete_node(self.doc, node)
+            self.refresh_scene()
+            self.populate_tree()
+            self.select_node(parent)
+            return
+        self._push_undo(snapshot)
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.select_node(node)
+        self.statusBar().showMessage(f"已新增子级主题：{node.title}")
+
+    def add_sibling(self) -> None:
+        if self.doc is None:
+            return
+        node = self.selected_node()
+        if node is None:
+            self.add_child()
+            return
+        self._push_undo()
+        sibling = editing.add_sibling(self.doc, node)
+        if sibling is None:
+            self.undo_stack.pop()
+            self.add_child()
+            return
+        self._commit_structure_change(sibling, rename=True)
+
+    def rename_selected(self) -> None:
+        node = self.selected_node()
+        if node is not None:
+            self.rename_node(node)
+
+    def rename_node(self, node: MindNode) -> None:
+        if self.doc is None:
+            return
+        from .text_gui import TextFormatDialog
+
+        dialog = TextFormatDialog(self, [node], allow_title=True)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dialog.values()
+        title = str(values.get("title") or "").strip()
+        if not title:
+            QMessageBox.information(self, "提示", "主题内容不能为空。")
+            return
+        changed = (
+            title != node.title
+            or str(values.get("font_family") or "") != str(node.font_family or "")
+            or values.get("font_size") != node.font_size
+            or str(values.get("text_color") or "") != str(node.text_color or "")
+        )
+        if not changed:
+            return
+        self._push_undo()
+        if title != node.title:
+            editing.rename_node(self.doc, node, title)
+        node.font_family = str(values.get("font_family") or "")
+        node.font_size = values.get("font_size")
+        node.text_color = str(values.get("text_color") or "")
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.select_node(node)
+
+    def on_tree_context_menu(self, pos) -> None:
+        tab = self._current_tab()
+        if tab is None or tab.doc is None or tab.tree is None:
+            return
+        item = tab.tree.itemAt(pos)
+        if item is None:
+            return
+        node_id = str(item.data(0, Qt.ItemDataRole.UserRole + 1))
+        node = tab.doc.find(node_id)
+        if node is None:
+            return
+        if node.id not in self.selected_ids:
+            self.select_node(node)
+        menu = self.build_tree_context_menu(node)
+        menu.exec(tab.tree.viewport().mapToGlobal(pos))
+
+    def build_tree_context_menu(self, node: MindNode) -> QMenu:
+        menu = QMenu(self)
+        add_action = (lambda: self.add_child_topic_dialog(node)
+                      if plugin_manager.editor_shape_editing()
+                      else self.add_child_topic(node))
+        menu.addAction("新建子级主题", add_action)
+        menu.addSeparator()
+        menu.addAction("重命名主题…", lambda: self.rename_node(node))
+        menu.addAction("删除主题", self.delete_node)
+        return menu
+
+    def build_node_context_menu(self, node: MindNode) -> QMenu:
+        menu = QMenu(self)
+        add_action = (lambda: self.add_child_topic_dialog(node)
+                      if plugin_manager.editor_shape_editing()
+                      else self.add_child_topic(node))
+        menu.addAction("新增子级主题", add_action)
+        menu.addSeparator()
+        menu.addAction("文字格式…", self.edit_text_format)
+        if plugin_manager.editor_shape_editing():
+            menu.addAction("图形格式…", self.edit_shape)
+            color_menu = menu.addMenu("图形颜色")
+            color_menu.addAction("填充颜色…", lambda: self.edit_color("fill"))
+            color_menu.addAction("边框颜色…", lambda: self.edit_color("border"))
+        menu.addSeparator()
+        menu.addAction("重命名主题…", lambda: self.rename_node(node))
+        menu.addAction("删除主题", self.delete_node)
+        return menu
+
+    def build_background_context_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction("新建空白导图", self.new_document)
+        menu.addAction("打开…", self.action_open)
+        menu.addAction("保存", self.action_save)
+        menu.addAction("导出…", self.action_export)
+        menu.addAction("适应窗口", self.action_fit)
+        menu.addSeparator()
+        menu.addAction("背景颜色设置…", self.edit_canvas_background)
+        return menu
+
+    def edit_text_format(self) -> None:
+        nodes = self.selected_nodes()
+        if self.doc is None or not nodes:
+            QMessageBox.information(self, "提示", "请先选中至少一个主题。")
+            return
+        from .text_gui import TextFormatDialog
+
+        dialog = TextFormatDialog(self, nodes, allow_title=False)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dialog.values()
+        self._push_undo()
+        for node in nodes:
+            node.font_family = str(values.get("font_family") or "")
+            node.font_size = values.get("font_size")
+            node.text_color = str(values.get("text_color") or "")
+        self.modified = True
+        self.refresh_scene()
+        self._refresh_selection_view()
+        self.statusBar().showMessage(f"已修改 {len(nodes)} 个主题的文字格式")
+
+    def edit_canvas_background(self) -> None:
+        if self.doc is None:
+            return
+        from PySide6.QtWidgets import QColorDialog
+
+        current_meta = self.doc.meta.get("canvas_background")
+        if not isinstance(current_meta, dict):
+            current_meta = {}
+        current = str(current_meta.get("color") or "")
+        if not current and self.layout_result is not None:
+            current = str(self.layout_result.background or "")
+        color = QColorDialog.getColor(
+            QColor(current or "#FFFFFF"), self, "选择整图背景颜色"
+        )
+        if not color.isValid():
+            return
+        self._push_undo()
+        self.doc.meta["canvas_background"] = {**current_meta, "color": color.name()}
+        self.modified = True
+        self.refresh_scene()
+        self.statusBar().showMessage(f"已修改整图背景色：{color.name()}")
+
+    def _refresh_selection_view(self) -> None:
+        tab = self._current_tab()
+        if tab is None:
+            return
+        if not tab.selected_ids and tab.selected_id:
+            tab.selected_ids = {tab.selected_id}
+        self._draw_highlights_tab(tab)
+        self._update_tree_selection(tab, True)
+        self.sync_editor_actions()
+
+    def delete_node(self) -> None:
+        if self.doc is None:
+            return
+        targets = [node for node in self.selected_nodes() if node is not self.doc.root]
+        if not targets:
+            if self.selected_node() is self.doc.root:
+                QMessageBox.information(self, "提示", "中心主题不能删除。")
+            return
+        if len(targets) == 1:
+            question = (f"确定删除“{targets[0].title}”及其 "
+                        f"{len(list(targets[0].walk())) - 1} 个子主题吗？")
+        else:
+            question = f"确定删除选中的 {len(targets)} 个主题及其子主题吗？"
+        answer = QMessageBox.question(
+            self, "删除主题", question,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._push_undo()
+        for node in sorted(targets, key=lambda item: len(list(item.walk())), reverse=True):
+            current = self.doc.find(node.id)
+            if current is not None and current is not self.doc.root:
+                editing.delete_node(self.doc, current)
+        self.selected_id = ""
+        self.selected_ids.clear()
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.statusBar().showMessage(f"已删除 {len(targets)} 个主题")
+
+    def move_node(self, delta: int) -> None:
+        if self.doc is None:
+            return
+        node = self.selected_node()
+        if node is None:
+            return
+        snapshot = deepcopy(self.doc)
+        if not editing.move_sibling(self.doc, node, delta):
+            return
+        self._push_undo(snapshot)
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.select_node(node)
+
+    def sync_editor_actions(self) -> None:
+        """按节点编辑插件启用状态显示/隐藏形状与连线菜单。"""
+        action = getattr(self, "shape_action", None)
+        if action is None:
+            return
+        enabled = plugin_manager.editor_shape_editing()
+        action.setVisible(enabled)
+        self.routing_menu.menuAction().setVisible(enabled)
+        action.setEnabled(enabled and self.doc is not None
+                         and self.selected_node() is not None)
+        mode = None
+        if self.doc is not None:
+            mode = self.doc.meta.get("edge_routing") or plugin_manager.default_edge_routing()
+        for key, item in self.routing_actions.items():
+            item.setChecked(key == mode)
+
+    def edit_shape(self) -> None:
+        node = self.selected_node()
+        if node is None or self.doc is None:
+            QMessageBox.information(self, "提示", "请先选中一个主题。")
+            return
+        if not plugin_manager.editor_shape_editing():
+            QMessageBox.information(self, "提示", "安装并启用节点编辑插件后才能修改形状。")
+            return
+        from .editor_gui import ShapeDialog
+
+        snapshot = deepcopy(self.doc)
+        targets = [item for item in self.selected_nodes() if item is not node]
+        dialog = ShapeDialog(self, node)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._push_undo(snapshot)
+        for item in targets:
+            item.shape = node.shape
+            item.shape_params = deepcopy(node.shape_params)
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self._refresh_selection_view()
+        self.statusBar().showMessage(
+            f"已修改 {len(targets) + 1} 个主题的图形格式"
+            if targets else f"已修改节点样式：{node.title}"
+        )
+
+    def set_edge_routing(self, mode: str) -> None:
+        if self.doc is None or mode not in ("bezier", "orthogonal"):
+            return
+        if self.doc.meta.get("edge_routing") == mode:
+            return
+        snapshot = deepcopy(self.doc)
+        self.doc.meta["edge_routing"] = mode
+        self._push_undo(snapshot)
+        self.modified = True
+        self.refresh_scene()
+        self.sync_editor_actions()
+        label = "直角折线" if mode == "orthogonal" else "贝塞尔曲线"
+        self.statusBar().showMessage(f"连线方式已切换为：{label}")
+
+    def edit_color(self, attr: str) -> None:
+        from PySide6.QtWidgets import QColorDialog
+
+        nodes = self.selected_nodes()
+        if not nodes:
+            QMessageBox.information(self, "提示", "请先单击画布或大纲中的一个主题。")
+            return
+        current = QColor(getattr(nodes[0], attr) or "#FFFFFF")
+        color = QColorDialog.getColor(current, self, "选择" + ("填充" if attr == "fill" else "边框") + "颜色")
+        if not color.isValid():
+            return
+        self._push_undo()
+        for node in nodes:
+            setattr(node, attr, color.name().upper())
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self._refresh_selection_view()
+        label = "填充" if attr == "fill" else "边框"
+        self.statusBar().showMessage(f"已修改 {len(nodes)} 个主题的{label}色为 {color.name()}")
+
+    def reset_colors(self) -> None:
+        if self.doc is None:
+            return
+        self._push_undo()
+        for node in self.doc.root.walk():
+            node.fill = node.border = ""
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self.statusBar().showMessage("已恢复默认配色")
+
+    # ------------------------------ 视图与帮助 ------------------------------
+
+    def action_fit(self) -> None:
+        self._fit_tab(self._current_tab())
+
+    def action_zoom_in(self) -> None:
+        if self.view is not None:
+            self.view.scale(1.2, 1.2)
+
+    def action_zoom_out(self) -> None:
+        if self.view is not None:
+            self.view.scale(1 / 1.2, 1 / 1.2)
+
+    def refresh_formats(self) -> None:
+        """插件注册/启用状态变化后刷新导出格式下拉框。"""
+        current = self.format_combo.currentText()
+        self.format_combo.clear()
+        self.format_combo.addItems([f for f in WRITABLE if f != "markdown"])
+        if current in WRITABLE:
+            self.format_combo.setCurrentText(current)
+
+    def sync_plugin_actions(self) -> None:
+        """按当前已启用的插件动态增删菜单入口，无插件时不显示任何插件功能项。"""
+        menu = getattr(self, "plugin_menu", None)
+        if menu is None:
+            return
+        for action in getattr(self, "_plugin_actions", []):
+            menu.removeAction(action)
+        self._plugin_actions = []
+        for plugin in plugin_manager.workbench_plugins():
+            label = getattr(plugin, "workbench_label", "") or "插件工作台"
+            action = QAction(f"{plugin.name} · {label}…", self)
+            action.setToolTip(f"打开“{plugin.name}”的{label}")
+            action.triggered.connect(
+                lambda checked=False, item=plugin: self.open_plugin_workbench(item)
+            )
+            menu.insertAction(self.reload_action, action)
+            self._plugin_actions.append(action)
+        self.sync_editor_actions()
+
+    def action_plugins(self) -> None:
+        dialog = PluginDialog(self)
+        dialog.exec()
+        if dialog.reload_requested:
+            self.sync_plugin_actions()
+            self.refresh_formats()
+            self.sync_editor_actions()
+            self.refresh_all_tabs()
+            self.statusBar().showMessage(
+                f"插件状态已更新：已加载 {len(plugin_manager.plugins)} 个插件"
+            )
+
+    def open_plugin_workbench(self, plugin) -> None:
+        """由动态菜单项调用，打开插件自己的工作台。"""
+        plugin_manager.open_workbench(plugin, self)
+        self.refresh_all_tabs()
+
+    def reload_plugins(self) -> None:
+        plugin_manager.load_all(force=True)
+        apply_disabled_plugins()
+        self.sync_plugin_actions()
+        self.refresh_formats()
+        self.sync_editor_actions()
+        self.refresh_all_tabs()
+        self.statusBar().showMessage(
+            f"插件已重新加载：{len(plugin_manager.plugins)} 个，"
+            f"{len(plugin_manager.errors)} 条错误"
+        )
+
+    def action_about(self) -> None:
+        QMessageBox.about(
+            self, "关于 MindMapStudio",
+            "MindMapStudio v" + __version__ + "\n\n"
+            "支持读取: OPML, XMind, FreeMind(.mm), MindManager(.mmap/.xmmap/.mmat/.xmmat), "
+            "MindMapper(.twdx), Markdown, SVG；安装进化树插件后支持 Newick(.nwk/.newick/.tre)\n"
+            "支持导出: SVG/PNG/PDF, XMind, OPML, .mm, .mmap/.xmmap/.mmat/.xmmat, .twdx, Markdown\n\n"
+            "可新增/删除/重命名/移动主题，修改填充与边框颜色，Ctrl+Z/Y 撤销重做，"
+            "Ctrl+S 保存回原格式；SVG 矢量预览可无级缩放。\n"
+            "说明: 旧版二进制 .mmap 无公开格式，仅能尽力恢复其中文本；"
+            "现代 ZIP+Document.xml 版本可完整读取主题树。\n"
+            f"已加载 JSON 插件: {len(plugin_manager.plugins)} 个；"
+            "可把插件 JSON 拖到“插件 → 插件管理…”窗口安装。\n"
+            "命令行: python main.py -i 输入.xmind -t svg,md",
+        )
+
+    def closeEvent(self, event) -> None:
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if tab is not None and not self._confirm_close(tab):
+                event.ignore()
+                return
+        event.accept()
+
+
+def run_gui(argv: list[str] | None = None) -> int:
+    app = QApplication(argv or sys.argv)
+    fonts.ensure_bundled_font()
+    window = MainWindow()
+    window.show()
+    return app.exec()

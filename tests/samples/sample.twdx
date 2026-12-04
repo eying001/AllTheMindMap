@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MindMapper version="12">
+  <Topic Text="产品发布计划" id="1b64792e41e2">
+    <Topic Text="市场调研" id="ef42d1227e0c">
+      <Topic Text="竞品分析" id="ec4a13757202" />
+      <Topic Text="用户访谈" id="b99ff6f89843" />
+      <Topic Text="问卷设计" id="54b2d492c994" />
+    </Topic>
+    <Topic Text="产品设计" id="2fa14150ee08">
+      <Topic Text="信息架构" id="2231235a563e" />
+      <Topic Text="交互原型" id="fbd881f0b9d7" />
+      <Topic Text="视觉规范" id="d713eda80004" />
+    </Topic>
+    <Topic Text="研发实现" id="85d2c864eb0b">
+      <Topic Text="前端开发" id="5224ac48baa6" />
+      <Topic Text="后端接口" id="faf3d731f8ab" />
+      <Topic Text="联调测试" id="420b30555b01" />
+    </Topic>
+    <Topic Text="上线运营" id="0438a64ba0a4">
+      <Topic Text="灰度发布" id="2059e3eec374" />
+      <Topic Text="数据监控" id="59c53bd3a4a1" />
+      <Topic Text="复盘总结" id="fe862b7497ef" />
+    </Topic>
+  </Topic>
+</MindMapper>

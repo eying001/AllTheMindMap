@@ -1,0 +1,16 @@
+Source Han Sans CN Heavy / 思源黑体 CN Heavy
+============================================
+
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font
+Name 'Source'. Source is a trademark of Adobe in the United States
+and/or other countries.
+
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1. The full license text is available at:
+
+    https://scripts.sil.org/OFL
+
+The font file bundled with MindMapStudio is redistributed unchanged
+as the application's default UI/diagram font. It may be used, studied,
+modified and redistributed under the terms of the OFL, provided that
+the Reserved Font Name requirements are respected.

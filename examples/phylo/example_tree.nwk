@@ -1,0 +1,1 @@
+((A[group=甲;color=#EF4444;heatmap=0.92;symbol=★]:0.12,B[group=甲;color=#EF4444;heatmap=0.86;symbol=★]:0.18)C[group=甲]:0.35,(D[group=乙;stripe=phylo_stripe]:0.22,E[group=乙;stripe=phylo_stripe]:0.27)F:0.4,G[group=丙;heatmap=0.35]:0.31)Root;

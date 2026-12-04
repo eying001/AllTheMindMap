@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>产品发布计划</title>
+  </head>
+  <body>
+    <outline text="产品发布计划">
+      <outline text="市场调研">
+        <outline text="竞品分析" />
+        <outline text="用户访谈" />
+        <outline text="问卷设计" />
+      </outline>
+      <outline text="产品设计">
+        <outline text="信息架构" />
+        <outline text="交互原型" />
+        <outline text="视觉规范" />
+      </outline>
+      <outline text="研发实现">
+        <outline text="前端开发" />
+        <outline text="后端接口" />
+        <outline text="联调测试" />
+      </outline>
+      <outline text="上线运营">
+        <outline text="灰度发布" />
+        <outline text="数据监控" />
+        <outline text="复盘总结" />
+      </outline>
+    </outline>
+  </body>
+</opml>
