@@ -1,31 +1,165 @@
-"""首选项对话框：目前提供 AI API 设置页。"""
+"""首选项对话框：常规、外观、导出，以及按插件动态出现的 AI API 页。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from . import __version__
+from . import __version__, fonts
 from .ai_settings_gui import AISettingsPage
 from .plugins import plugin_manager
+from .registry import WRITABLE
+
+
+def _settings() -> QSettings:
+    return QSettings("AllTheMindMap", "AllTheMindMap")
+
+
+def pref(key: str, default):
+    return _settings().value(f"preferences/{key}", default)
+
+
+def save_pref(key: str, value) -> None:
+    settings = _settings()
+    settings.setValue(f"preferences/{key}", value)
+    settings.sync()
+
+
+class GeneralPage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        form_group = QGroupBox("新建与关闭")
+        form = QFormLayout(form_group)
+        self.new_format = QComboBox()
+        for value, label in (
+            ("opml", "OPML（大纲）"),
+            ("xmind", "XMind"),
+            ("mm", "FreeMind / Freeplane"),
+            ("md", "Markdown"),
+        ):
+            self.new_format.addItem(label, value)
+        index = self.new_format.findData(str(pref("new_format", "opml")))
+        self.new_format.setCurrentIndex(max(0, index))
+        form.addRow("新建导图默认格式", self.new_format)
+        self.confirm_close = QCheckBox("关闭标签前确认未保存的修改")
+        self.confirm_close.setChecked(bool(pref("confirm_close", True)))
+        form.addRow("关闭确认", self.confirm_close)
+        layout.addWidget(form_group)
+        hint = QLabel("新建格式决定首次 Ctrl+S 时默认保存为哪种格式。")
+        hint.setStyleSheet("color:#68758A;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+    def save(self) -> None:
+        save_pref("new_format", str(self.new_format.currentData() or "opml"))
+        save_pref("confirm_close", self.confirm_close.isChecked())
+
+
+class AppearancePage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.color = str(pref("background", "#FAFBFD") or "#FAFBFD")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        canvas = QGroupBox("画布")
+        form = QFormLayout(canvas)
+        row = QHBoxLayout()
+        self.color_button = QPushButton("选择颜色…")
+        self.color_button.clicked.connect(self._choose_color)
+        self.color_label = QLabel(self.color)
+        row.addWidget(self.color_button)
+        row.addWidget(self.color_label, 1)
+        form.addRow("新导图默认背景", row)
+        self.routing = QComboBox()
+        self.routing.addItem("跟随插件默认", "")
+        self.routing.addItem("贝塞尔曲线", "bezier")
+        self.routing.addItem("直角折线", "orthogonal")
+        routing_index = self.routing.findData(str(pref("routing", "") or ""))
+        self.routing.setCurrentIndex(max(0, routing_index))
+        form.addRow("新导图连线方式", self.routing)
+        layout.addWidget(canvas)
+
+        text = QGroupBox("文字")
+        text_form = QFormLayout(text)
+        self.font_combo = QComboBox()
+        self.font_combo.addItem("跟随主题 / 内置默认", "")
+        builtin = fonts.bundled_family()
+        self.font_combo.addItem(f"内置 · {builtin}", builtin)
+        for family in fonts.available_families():
+            if family != builtin:
+                self.font_combo.addItem(family, family)
+        font_index = self.font_combo.findData(str(pref("font", "") or ""))
+        self.font_combo.setCurrentIndex(max(0, font_index))
+        text_form.addRow("新导图默认字体", self.font_combo)
+        layout.addWidget(text)
+        layout.addStretch(1)
+
+    def _choose_color(self) -> None:
+        color = QColorDialog.getColor(QColor(self.color), self, "选择默认背景颜色")
+        if color.isValid():
+            self.color = color.name()
+            self.color_label.setText(self.color)
+
+    def save(self) -> None:
+        save_pref("background", self.color)
+        save_pref("routing", str(self.routing.currentData() or ""))
+        save_pref("font", str(self.font_combo.currentData() or ""))
+
+
+class ExportPage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        group = QGroupBox("导出默认值")
+        form = QFormLayout(group)
+        self.export_format = QComboBox()
+        for fmt in WRITABLE:
+            self.export_format.addItem(fmt.upper(), fmt)
+        index = self.export_format.findData(str(pref("export_format", "svg")))
+        self.export_format.setCurrentIndex(max(0, index))
+        form.addRow("默认导出格式", self.export_format)
+        layout.addWidget(group)
+        hint = QLabel(
+            "影响“快速导出”和导出对话框打开时的默认格式；单次导出仍可临时切换。"
+        )
+        hint.setStyleSheet("color:#68758A;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+    def save(self) -> None:
+        save_pref("export_format", str(self.export_format.currentData() or "svg"))
 
 
 class PreferencesDialog(QDialog):
-    """左侧分类、右侧设置页；可在打开时直接定位到 AI 页。"""
+    """左侧分类、右侧设置页；AI API 页仅在检测到 AI 插件时出现。"""
 
     def __init__(self, owner=None, initial_page: str = "general", parent=None) -> None:
         super().__init__(parent or owner)
         self.setWindowTitle("首选项")
-        self.setMinimumSize(760, 560)
-        self.resize(820, 620)
+        self.setMinimumSize(780, 580)
+        self.resize(840, 640)
+        self.ai_page: AISettingsPage | None = None
 
         layout = QVBoxLayout(self)
         body = QHBoxLayout()
@@ -36,20 +170,26 @@ class PreferencesDialog(QDialog):
         body.addWidget(self.stack, 1)
         layout.addLayout(body, 1)
 
-        general = QWidget()
-        general_layout = QVBoxLayout(general)
-        general_layout.addWidget(QLabel(f"<h3>AllTheMindMap {__version__}</h3>"))
-        general_layout.addWidget(QLabel(
-            "设置保存在本机。插件与 API Key 不会写入导图文件，也不会上传到 GitHub。"
-        ))
-        general_layout.addStretch(1)
+        general = GeneralPage(self)
         self._add_page("常规", general, "general")
+        appearance = AppearancePage(self)
+        self._add_page("外观", appearance, "appearance")
+        export = ExportPage(self)
+        self._add_page("导出", export, "export")
 
         plugin_manager.load_all()
-        self.ai_page = AISettingsPage(plugin_manager.ai_config(), self)
-        self._add_page("AI API", self.ai_page, "ai")
+        ai_config = plugin_manager.ai_config()
+        if ai_config.get("vision_providers") or ai_config.get("text_defaults"):
+            self.ai_page = AISettingsPage(ai_config, self)
+            self._add_page("AI API", self.ai_page, "ai")
 
-        index = 0 if initial_page != "ai" else 1
+        keys = [self.nav.item(i).text() for i in range(self.nav.count())]
+        index = 0
+        if initial_page == "ai" and self.ai_page is not None:
+            index = keys.index("AI API")
+        elif initial_page in ("appearance", "export"):
+            index = {"appearance": 1, "export": 2}[initial_page]
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(index)
         self.stack.setCurrentIndex(index)
 
@@ -66,7 +206,6 @@ class PreferencesDialog(QDialog):
         self.stack.addWidget(widget)
 
     def _accept(self) -> None:
-        # 保存所有页面；目前只有 AI 页有持久化状态
         for index in range(self.stack.count()):
             widget = self.stack.widget(index)
             save = getattr(widget, "save", None)

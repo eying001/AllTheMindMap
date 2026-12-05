@@ -643,6 +643,10 @@ class MainWindow(QMainWindow):
     def _confirm_close(self, tab: "DocumentTab") -> bool:
         if tab is None or not tab.modified:
             return True
+        from .preferences_gui import pref
+
+        if not bool(pref("confirm_close", True)):
+            return True
         self.tabs.setCurrentWidget(tab)
         name = Path(tab.current_path).name if tab.current_path else "未命名导图"
         answer = QMessageBox.question(
@@ -803,6 +807,12 @@ class MainWindow(QMainWindow):
 
         self.format_combo = QComboBox()
         self.format_combo.addItems([f for f in WRITABLE if f != "markdown"])
+        from .preferences_gui import pref
+
+        export_default = str(pref("export_format", "svg") or "svg")
+        export_index = self.format_combo.findText(export_default)
+        if export_index >= 0:
+            self.format_combo.setCurrentIndex(export_index)
         toolbar.addWidget(QLabel("  导出格式:"))
         toolbar.addWidget(self.format_combo)
         quick = QAction("快速导出", self)
@@ -989,15 +999,26 @@ class MainWindow(QMainWindow):
             self.open_file(path)
 
     def new_document(self) -> None:
-        """新建空白树状图；默认保存格式为 OPML。"""
+        """新建空白树状图；默认格式、背景、字体与连线取自首选项。"""
+        from .preferences_gui import pref
+
         tab = self._current_tab()
         if tab is None or tab.doc is not None or tab.current_path or tab.modified:
             tab = self._new_tab()
-        tab.default_format = "opml"
+        fmt = str(pref("new_format", "opml") or "opml").lower()
+        if fmt not in WRITABLE:
+            fmt = "opml"
+        tab.default_format = fmt
         self.doc = MapDocument(
-            root=MindNode(title="中心主题"), title="未命名", source_format="opml"
+            root=MindNode(title="中心主题"), title="未命名", source_format=fmt
         )
-        self.doc.meta["font_family"] = fonts.bundled_family()
+        font = str(pref("font", "") or "").strip() or fonts.bundled_family()
+        self.doc.meta["font_family"] = font
+        background = str(pref("background", "#FAFBFD") or "#FAFBFD")
+        self.doc.meta["canvas_background"] = {"color": background}
+        routing = str(pref("routing", "") or "")
+        if routing in ("bezier", "orthogonal"):
+            self.doc.meta["edge_routing"] = routing
         self.current_path = ""
         self.modified = True
         self.selected_id = ""
@@ -1006,7 +1027,9 @@ class MainWindow(QMainWindow):
         self._sync_font_combo()
         self.select_node(self.doc.root)
         self._update_tab_title(tab)
-        self.statusBar().showMessage("已新建空白导图 · 默认保存格式为 OPML")
+        self.statusBar().showMessage(
+            f"已新建空白导图 · 默认保存格式为 {fmt.upper()}"
+        )
 
     def _save_new_document(self) -> bool:
         """保存尚未落盘的新建文档；默认使用该选项卡的 default_format（OPML）。"""
