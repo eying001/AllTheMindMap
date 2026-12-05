@@ -3,13 +3,13 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mindmap-studio"
-version = "0.1.1"
+name = "allthemindmap"
+version = "0.3.0"
 description = "Multi-format mind map converter with SVG preview, parametric node editing and a JSON plugin API"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "MindMapStudio contributors" }]
+authors = [{ name = "AllTheMindMap contributors" }]
 keywords = ["mindmap", "svg", "opml", "xmind", "markdown", "pyside6"]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -24,19 +24,19 @@ classifiers = [
   "Topic :: Multimedia :: Graphics :: Editors :: Vector-Based",
   "Topic :: Office/Business",
 ]
-dependencies = ["PySide6_Essentials>=6.8"]
+dependencies = ["PySide6_Essentials>=6.8", "pypdf>=5.0"]
 
 [project.scripts]
-mindmap-studio = "mindmap_studio.cli:main"
+allthemindmap = "allthemindmap.cli:main"
 
 [project.gui-scripts]
-mindmap-studio-gui = "mindmap_studio.gui:run_gui"
+allthemindmap-gui = "allthemindmap.gui:run_gui"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["mindmap_studio*"]
+include = ["allthemindmap*"]
 
 [tool.setuptools.package-data]
-mindmap_studio = ["assets/fonts/*.otf", "assets/fonts/LICENSE-SourceHanSans.txt"]
+allthemindmap = ["assets/fonts/*.otf", "assets/fonts/LICENSE-SourceHanSans.txt"]

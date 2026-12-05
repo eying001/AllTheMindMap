@@ -13,11 +13,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio import registry, svg_render  # noqa: E402
-from mindmap_studio.model import MapDocument, MindNode  # noqa: E402
-from mindmap_studio.plugins import PluginManager  # noqa: E402
-from mindmap_studio.plugins.api import API_VERSION  # noqa: E402
-from mindmap_studio.svg_render import render_svg  # noqa: E402
+from allthemindmap import registry, svg_render  # noqa: E402
+from allthemindmap.model import MapDocument, MindNode  # noqa: E402
+from allthemindmap.plugins import PluginManager  # noqa: E402
+from allthemindmap.plugins.api import API_VERSION  # noqa: E402
+from allthemindmap.svg_render import render_svg  # noqa: E402
 
 EXAMPLES = ROOT / "examples" / "plugins"
 
@@ -199,11 +199,11 @@ class PluginTests(unittest.TestCase):
     def test_core_does_not_load_phylo_without_plugin(self) -> None:
         """未启用以进化树插件时，核心插件引擎不导入进化树实现模块。"""
         env = dict(os.environ)
-        env.pop("MINDMAP_STUDIO_PLUGINS", None)
+        env.pop("ALLTHEMINDMAP_PLUGINS", None)
         script = (
-            "import sys, mindmap_studio.plugins.json_plugins;"
+            "import sys, allthemindmap.plugins.json_plugins;"
             "print(sorted(name for name in sys.modules "
-            "if name.startswith('mindmap_studio.plugins.phylo')))"
+            "if name.startswith('allthemindmap.plugins.phylo')))"
         )
         result = subprocess.run(
             [sys.executable, "-c", script],

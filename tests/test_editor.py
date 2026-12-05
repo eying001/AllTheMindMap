@@ -10,11 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio import shapes  # noqa: E402
-from mindmap_studio.model import MapDocument, MindNode  # noqa: E402
-from mindmap_studio.plugins.api import NodeStyle  # noqa: E402
-from mindmap_studio.registry import read_document  # noqa: E402
-from mindmap_studio.svg_render import render_svg  # noqa: E402
+from allthemindmap import shapes  # noqa: E402
+from allthemindmap.model import MapDocument, MindNode  # noqa: E402
+from allthemindmap.plugins.api import NodeStyle  # noqa: E402
+from allthemindmap.registry import read_document  # noqa: E402
+from allthemindmap.svg_render import render_svg  # noqa: E402
 
 
 class ShapeGeometryTests(unittest.TestCase):

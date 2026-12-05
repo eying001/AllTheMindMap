@@ -8,6 +8,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .. import images
 from ..model import MindNode, MapDocument
 from .common import clean_text, local, new_document, parse_xml, read_bytes
 
@@ -26,7 +27,7 @@ def _style_color(style: dict | None, *keys: str) -> str:
     return ""
 
 
-def _topic_from_json(data: dict) -> MindNode:
+def _topic_from_json(data: dict, zf: zipfile.ZipFile | None = None) -> MindNode:
     style = data.get("style") if isinstance(data.get("style"), dict) else {}
     fill = _style_color(style, "svg:fill", "fill", "background-color", "fo:background-color")
     border = _style_color(style, "svg:stroke-color", "stroke-color", "border-color", "line-color")
@@ -45,6 +46,16 @@ def _topic_from_json(data: dict) -> MindNode:
         text_color=text_color,
         note=note,
     )
+    raw_image = data.get("image")
+    image_src = ""
+    if isinstance(raw_image, str):
+        image_src = raw_image
+    elif isinstance(raw_image, dict):
+        image_src = str(raw_image.get("src") or "")
+    if image_src and zf is not None:
+        loaded = _read_xmind_image(zf, image_src)
+        if loaded:
+            node.image = loaded
     children = data.get("children")
     attached: list = []
     if isinstance(children, list):
@@ -53,11 +64,11 @@ def _topic_from_json(data: dict) -> MindNode:
         attached = children.get("attached", []) or []
         detached = children.get("detached", []) or []
         attached = list(attached) + list(detached)
-    node.children = [_topic_from_json(c) for c in attached if isinstance(c, dict)]
+    node.children = [_topic_from_json(c, zf) for c in attached if isinstance(c, dict)]
     return node
 
 
-def _topic_from_xml(elem: ET.Element) -> MindNode:
+def _topic_from_xml(elem: ET.Element, zf: zipfile.ZipFile | None = None) -> MindNode:
     title = ""
     for child in list(elem):
         if local(child.tag).lower() == "title":
@@ -71,12 +82,47 @@ def _topic_from_xml(elem: ET.Element) -> MindNode:
                     style_color = (sub.attrib.get("color") or sub.text or "").strip()
                     break
     node = MindNode(title=title or "未命名主题", id=elem.attrib.get("id", ""), fill=style_color)
+    if zf is not None:
+        for child in elem.iter():
+            if local(child.tag).lower() not in ("img", "image"):
+                continue
+            image_src = ""
+            for key, value in child.attrib.items():
+                if local(key).lower() == "src":
+                    image_src = value
+                    break
+            if image_src:
+                loaded = _read_xmind_image(zf, image_src)
+                if loaded:
+                    node.image = loaded
+                    break
     for child in list(elem):
         if local(child.tag).lower() == "children":
             topics = [c for c in child.iter() if local(c.tag).lower() == "topic"]
-            node.children = [_topic_from_xml(t) for t in topics]
+            node.children = [_topic_from_xml(t, zf) for t in topics]
             break
     return node
+
+
+def _read_xmind_image(zf: zipfile.ZipFile, src: str) -> dict | None:
+    """从 xap:resources/... 或 xap:attachments/... 读取图片资源。"""
+    name = str(src or "").strip()
+    if not name or name.startswith(("http://", "https://", "file:")):
+        return None
+    if name.startswith("xap:"):
+        name = name[4:]
+    name = name.lstrip("/")
+    names = set(zf.namelist())
+    candidates = [name]
+    if not name.startswith(("resources/", "attachments/")):
+        candidates.extend((f"resources/{name}", f"attachments/{name}"))
+    for candidate in candidates:
+        if candidate in names:
+            try:
+                return images.from_bytes(zf.read(candidate), Path(candidate).name)
+            except (ValueError, KeyError):
+                return None
+    return None
 
 
 def parse_xmind(path: str) -> MapDocument:
@@ -93,7 +139,7 @@ def parse_xmind(path: str) -> MapDocument:
             for sheet in content:
                 root_topic = sheet.get("rootTopic") if isinstance(sheet, dict) else None
                 if root_topic:
-                    node = _topic_from_json(root_topic)
+                    node = _topic_from_json(root_topic, zf)
                     sheet_title = sheet.get("title", "")
                     if sheet_title and len(content) > 1:
                         node.title = f"{sheet_title} · {node.title}"
@@ -103,7 +149,7 @@ def parse_xmind(path: str) -> MapDocument:
             for sheet in [e for e in root.iter() if local(e.tag).lower() == "sheet"]:
                 for topic in list(sheet):
                     if local(topic.tag).lower() == "topic":
-                        sheets.append(_topic_from_xml(topic))
+                        sheets.append(_topic_from_xml(topic, zf))
                         break
         if not sheets:
             raise ValueError("XMind 文件中未找到 content.json / content.xml 主题树")
@@ -115,14 +161,23 @@ def parse_xmind(path: str) -> MapDocument:
     return new_document(root, "xmind", path, Path(path).stem)
 
 
-def _json_topic(node: MindNode) -> dict:
+def _json_topic(node: MindNode, resources: dict[str, bytes] | None = None) -> dict:
     topic = {
         "id": node.id or uuid.uuid4().hex,
         "class": "topic",
         "title": node.title,
     }
+    if node.image and resources is not None:
+        try:
+            data = images.to_bytes(node.image)
+        except ValueError:
+            data = b""
+        if data:
+            name = images.resource_name(node.image, set(resources))
+            resources[name] = data
+            topic["image"] = {"src": f"xap:resources/{name}"}
     if node.children:
-        topic["children"] = {"attached": [_json_topic(c) for c in node.children]}
+        topic["children"] = {"attached": [_json_topic(c, resources) for c in node.children]}
     style = {}
     if node.fill:
         style["fill"] = node.fill
@@ -138,26 +193,30 @@ def _json_topic(node: MindNode) -> dict:
 
 
 def write_xmind(doc: MapDocument, path: str) -> None:
+    resources: dict[str, bytes] = {}
     sheet = {
         "id": uuid.uuid4().hex,
         "class": "sheet",
         "title": doc.title,
-        "rootTopic": _json_topic(doc.root),
+        "rootTopic": _json_topic(doc.root, resources),
     }
     content = json.dumps([sheet], ensure_ascii=False, indent=2).encode("utf-8")
     metadata = json.dumps({
-        "creator": {"name": "MindMapStudio", "version": "1.0"},
+        "creator": {"name": "AllTheMindMap", "version": "1.0"},
         "dataStructureVersion": "2",
         "layoutEngineVersion": "2",
     }, ensure_ascii=False).encode("utf-8")
-    manifest = json.dumps({
-        "file-entries": {
-            "content.json": {},
-            "metadata.json": {},
-            "manifest.json": {},
-        }
-    }, ensure_ascii=False).encode("utf-8")
+    entries = {
+        "content.json": {},
+        "metadata.json": {},
+        "manifest.json": {},
+    }
+    for name in resources:
+        entries[f"resources/{name}"] = {}
+    manifest = json.dumps({"file-entries": entries}, ensure_ascii=False).encode("utf-8")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("content.json", content)
         zf.writestr("metadata.json", metadata)
         zf.writestr("manifest.json", manifest)
+        for name, data in resources.items():
+            zf.writestr(f"resources/{name}", data)

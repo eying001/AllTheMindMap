@@ -15,13 +15,16 @@ from typing import Any
 from ..model import MapDocument
 from .api import (
     API_VERSION,
+    AIPlugin,
     PLUGIN_PATH_ENV,
     EdgeStyle,
     EditorPlugin,
     FormatPlugin,
+    ImagePlugin,
     Plugin,
     PhyloPlugin,
     ThemePlugin,
+    WorkflowPlugin,
 )
 from .json_plugins import JsonPluginError, load_json_plugin, plugin_filename
 
@@ -45,6 +48,9 @@ class PluginManager:
         self.themes: list[ThemePlugin] = []
         self.phylo: list[PhyloPlugin] = []
         self.editors: list[EditorPlugin] = []
+        self.images: list[ImagePlugin] = []
+        self.ais: list[AIPlugin] = []
+        self.workflows: list[WorkflowPlugin] = []
         self.plugins: list[Plugin] = []
         self.errors: list[str] = []
         self.loaded = False
@@ -53,7 +59,9 @@ class PluginManager:
 
     def plugin_dirs(self) -> list[Path]:
         dirs: list[Path] = [app_dir() / "plugins"]
-        extra = os.environ.get(PLUGIN_PATH_ENV, "")
+        # 兼容旧环境变量，避免已有脚本失效
+        extra = (os.environ.get(PLUGIN_PATH_ENV)
+                 or os.environ.get("MINDMAP_STUDIO_PLUGINS", ""))
         for part in extra.split(os.pathsep):
             if part.strip():
                 dirs.append(Path(part.strip()).expanduser())
@@ -74,6 +82,9 @@ class PluginManager:
             self.themes.clear()
             self.phylo.clear()
             self.editors.clear()
+            self.images.clear()
+            self.ais.clear()
+            self.workflows.clear()
             self.plugins.clear()
             self.errors.clear()
         for directory in self.plugin_dirs():
@@ -115,6 +126,12 @@ class PluginManager:
             self.register_phylo(plugin)
         if isinstance(plugin, EditorPlugin):
             self.register_editor(plugin)
+        if isinstance(plugin, ImagePlugin):
+            self.register_image(plugin)
+        if isinstance(plugin, AIPlugin):
+            self.register_ai(plugin)
+        if isinstance(plugin, WorkflowPlugin):
+            self.register_workflow(plugin)
 
     # ---------------------------- 安装 ----------------------------
 
@@ -148,9 +165,59 @@ class PluginManager:
                 self.phylo.remove(old)
             if isinstance(old, EditorPlugin) and old in self.editors:
                 self.editors.remove(old)
+            if isinstance(old, ImagePlugin) and old in self.images:
+                self.images.remove(old)
+            if isinstance(old, AIPlugin) and old in self.ais:
+                self.ais.remove(old)
         plugin.source = str(target)
         self._register(plugin)
         return target, plugin
+
+    def uninstall(self, name: str) -> Path:
+        """卸载一个已安装到插件目录的插件，删除文件并移除运行期能力。
+
+        只允许删除主插件目录（``app_dir()/plugins``）下的文件；``examples``
+        或 ``ALLTHEMINDMAP_PLUGINS`` 外部目录中的插件必须手动删除。
+        """
+        plugin = self.find(name)
+        if plugin is None:
+            raise ValueError(f"未找到插件：{name}")
+        source = Path(plugin.source).resolve()
+        managed = (app_dir() / "plugins").resolve()
+        try:
+            source.relative_to(managed)
+        except ValueError as exc:
+            raise ValueError(
+                f"该插件来自示例或外部目录，不能由插件管理删除：{source}"
+            ) from exc
+        targets = [plugin]
+        if isinstance(plugin, WorkflowPlugin):
+            targets.extend(plugin.children)
+        if source.exists():
+            if source.is_dir():
+                shutil.rmtree(source)
+            else:
+                source.unlink()
+        for target in targets:
+            if target in self.plugins:
+                self.plugins.remove(target)
+            if isinstance(target, FormatPlugin):
+                for ext, registered in list(self.formats.items()):
+                    if registered is target:
+                        self.formats.pop(ext, None)
+            if isinstance(target, ThemePlugin) and target in self.themes:
+                self.themes.remove(target)
+            if isinstance(target, PhyloPlugin) and target in self.phylo:
+                self.phylo.remove(target)
+            if isinstance(target, EditorPlugin) and target in self.editors:
+                self.editors.remove(target)
+            if isinstance(target, ImagePlugin) and target in self.images:
+                self.images.remove(target)
+            if isinstance(target, AIPlugin) and target in self.ais:
+                self.ais.remove(target)
+        if isinstance(plugin, WorkflowPlugin) and plugin in self.workflows:
+            self.workflows.remove(plugin)
+        return source
 
     # ---------------------------- 注册接口 ----------------------------
 
@@ -186,6 +253,129 @@ class PluginManager:
         if plugin not in self.editors:
             self.editors.append(plugin)
 
+    def register_image(self, plugin: ImagePlugin) -> None:
+        if plugin not in self.images:
+            self.images.append(plugin)
+
+    def register_ai(self, plugin: AIPlugin) -> None:
+        if plugin not in self.ais:
+            self.ais.append(plugin)
+
+    def register_workflow(self, plugin: WorkflowPlugin) -> None:
+        """注册 schema 4 插件，并把其 contributions 展开成宿主能力。"""
+        if plugin not in self.workflows:
+            self.workflows.append(plugin)
+        from .json_plugins import build_json_plugin
+
+        base = {
+            "api_version": plugin.api_version,
+            "version": plugin.version,
+            "enabled": plugin.enabled,
+        }
+        contributions = plugin.contributions or {}
+
+        formats = contributions.get("formats") or []
+        if isinstance(formats, dict):
+            formats = [formats]
+        for index, item in enumerate(formats):
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or item.get("extensions") or f"格式{index + 1}")
+            data = {
+                **base,
+                **item,
+                "type": "format",
+                "name": f"{plugin.name} · {label}",
+            }
+            try:
+                child = build_json_plugin(data, source=plugin.source)
+                child.source = plugin.source
+                self._register(child)
+                # 子插件是宿主内部能力，不出现在「插件管理」列表中
+                if child in self.plugins:
+                    self.plugins.remove(child)
+                plugin.children.append(child)
+            except Exception as exc:  # noqa: BLE001
+                self._error(f"工作流 {plugin.name} 的格式贡献失败: {type(exc).__name__}: {exc}")
+
+        themes = contributions.get("themes") or contributions.get("theme")
+        if isinstance(themes, dict):
+            themes = [themes]
+        for index, item in enumerate(themes or []):
+            if not isinstance(item, dict):
+                continue
+            data = {
+                **base,
+                **item,
+                "type": "theme",
+                "name": f"{plugin.name} · {item.get('label') or f'主题{index + 1}'}",
+            }
+            try:
+                child = build_json_plugin(data, source=plugin.source)
+                child.source = plugin.source
+                self._register(child)
+                # 子插件是宿主内部能力，不出现在「插件管理」列表中
+                if child in self.plugins:
+                    self.plugins.remove(child)
+                plugin.children.append(child)
+            except Exception as exc:  # noqa: BLE001
+                self._error(f"工作流 {plugin.name} 的主题贡献失败: {type(exc).__name__}: {exc}")
+
+        for kind in ("phylo", "editor", "image"):
+            item = contributions.get(kind)
+            if not isinstance(item, dict):
+                continue
+            data = {
+                **base,
+                **item,
+                "type": kind,
+                "name": f"{plugin.name} · {item.get('label') or kind}",
+            }
+            if kind == "phylo":
+                data.setdefault("workbench_label", f"{plugin.name} 工作台")
+            try:
+                child = build_json_plugin(data, source=plugin.source)
+                child.source = plugin.source
+                self._register(child)
+                # 子插件是宿主内部能力，不出现在「插件管理」列表中
+                if child in self.plugins:
+                    self.plugins.remove(child)
+                plugin.children.append(child)
+            except Exception as exc:  # noqa: BLE001
+                self._error(f"工作流 {plugin.name} 的 {kind} 贡献失败: {type(exc).__name__}: {exc}")
+
+        # AI 贡献保留在 WorkflowPlugin 中，由通用工作流执行器读取；
+        # 旧版 type: "ai" 插件仍然兼容。
+
+    def active_workflows(self) -> list[WorkflowPlugin]:
+        return sorted((p for p in self.workflows if p.enabled), key=lambda p: p.priority)
+
+    def workflow_entries(self) -> list[tuple[WorkflowPlugin, str, dict]]:
+        """返回 (插件, 命令 ID, 命令配置) 供 GUI 生成菜单。"""
+        entries: list[tuple[WorkflowPlugin, str, dict]] = []
+        for plugin in self.active_workflows():
+            commands = plugin.commands if isinstance(plugin.commands, dict) else {}
+            menus = plugin.menus if isinstance(plugin.menus, list) else []
+            selected: list[str] = []
+            for menu in menus:
+                if not isinstance(menu, dict):
+                    continue
+                command_id = str(menu.get("command") or "")
+                if command_id and command_id not in selected:
+                    selected.append(command_id)
+            if not selected:
+                selected = list(commands)
+            for command_id in selected:
+                command = commands.get(command_id)
+                if isinstance(command, dict):
+                    entries.append((plugin, command_id, command))
+        return entries
+
+    def open_workflow(self, plugin: WorkflowPlugin, command_id: str, owner: Any) -> None:
+        from .workflow_gui import WorkflowRunner
+
+        WorkflowRunner(owner, plugin, command_id).exec()
+
     # ---------------------------- 节点编辑能力 ----------------------------
 
     def active_editors(self) -> list[EditorPlugin]:
@@ -206,6 +396,38 @@ class PluginManager:
                 if name in shapes.SHAPES and name not in chosen:
                     chosen.append(name)
         return chosen or list(shapes.SHAPES)
+
+    def active_images(self) -> list[ImagePlugin]:
+        return sorted((p for p in self.images if p.enabled), key=lambda p: p.priority)
+
+    def image_enabled(self) -> bool:
+        return bool(self.active_images())
+
+    def image_label(self) -> str:
+        plugins = self.active_images()
+        return plugins[0].label if plugins else "插入图片…"
+
+    def image_extensions(self) -> list[str]:
+        extensions: list[str] = []
+        for plugin in self.active_images():
+            for ext in plugin.extensions:
+                ext = str(ext).lower().lstrip(".")
+                if ext and ext not in extensions:
+                    extensions.append(ext)
+        return extensions or ["jpg", "jpeg", "png", "gif", "svg", "webp"]
+
+    def image_limits(self) -> tuple[float, float]:
+        plugins = self.active_images()
+        if not plugins:
+            return (240.0, 200.0)
+        return (float(plugins[0].max_width or 240.0),
+                float(plugins[0].max_height or 200.0))
+
+    def active_ai(self) -> list[AIPlugin]:
+        return sorted((p for p in self.ais if p.enabled), key=lambda p: p.priority)
+
+    def ai_enabled(self) -> bool:
+        return bool(self.active_ai())
 
     def default_edge_routing(self) -> str:
         routing = "bezier"
@@ -327,12 +549,23 @@ class PluginManager:
             self._error(f"进化树渲染失败: {type(exc).__name__}: {exc}")
             return None
 
-    def workbench_plugins(self) -> list[PhyloPlugin]:
+    def workbench_plugins(self) -> list[Any]:
         """返回提供「工作台」入口的已启用插件。"""
-        return [plugin for plugin in self.active_phylo() if plugin.workbench_label]
+        items: list[Any] = [
+            plugin for plugin in self.active_phylo() if plugin.workbench_label
+        ]
+        items.extend(
+            plugin for plugin in self.active_ai() if plugin.workbench_label
+        )
+        return items
 
-    def open_workbench(self, plugin: PhyloPlugin, owner: Any) -> None:
+    def open_workbench(self, plugin: Any, owner: Any) -> None:
         """打开插件自带的工作台对话框。"""
+        if isinstance(plugin, AIPlugin):
+            from .ai_gui import AIWorkbenchDialog
+
+            AIWorkbenchDialog(owner, plugin).exec()
+            return
         from .phylo_gui import PhyloDialog
 
         PhyloDialog(owner, plugin).exec()
@@ -385,6 +618,18 @@ class PluginManager:
             if plugin.name == name:
                 plugin.enabled = enabled
                 found = True
+                if isinstance(plugin, WorkflowPlugin):
+                    for child in plugin.children:
+                        child.enabled = enabled
+        if not found:
+            # 兼容按内部能力名直接启停（测试/高级用法）；管理界面只显示工作流父项
+            for plugin in self.plugins:
+                if not isinstance(plugin, WorkflowPlugin):
+                    continue
+                for child in plugin.children:
+                    if child.name == name:
+                        child.enabled = enabled
+                        found = True
         return found
 
     def find(self, name: str) -> Plugin | None:
@@ -393,7 +638,20 @@ class PluginManager:
     def snapshot(self) -> list[dict[str, str]]:
         rows: list[dict[str, str]] = []
         for plugin in self.plugins:
-            if isinstance(plugin, PhyloPlugin):
+            if isinstance(plugin, WorkflowPlugin):
+                kind = "工作流"
+                detail = (
+                    f"schema {plugin.schema} · "
+                    f"{len(plugin.commands or {})} 个命令 · "
+                    f"{len(plugin.contributions or {})} 项能力"
+                )
+            elif isinstance(plugin, AIPlugin):
+                kind = "AI"
+                detail = (
+                    f"{len(plugin.vision_providers)} 个视觉预设 · "
+                    f"{len(plugin.prompts)} 条提示词"
+                )
+            elif isinstance(plugin, PhyloPlugin):
                 kind = "进化树"
                 detail = f"{plugin.layout} 布局 · {len(plugin.annotation_rules)} 条注释规则"
             elif isinstance(plugin, FormatPlugin):

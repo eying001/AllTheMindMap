@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # 避免与主程序模块形成循环依赖
 API_VERSION = 3
 
 #: 额外插件目录的环境变量名（多个目录用系统路径分隔符分隔）。
-PLUGIN_PATH_ENV = "MINDMAP_STUDIO_PLUGINS"
+PLUGIN_PATH_ENV = "ALLTHEMINDMAP_PLUGINS"
 
 
 @dataclass
@@ -198,6 +198,65 @@ class EditorPlugin(Plugin):
     priority: int = 100
 
 
+@dataclass
+class ImagePlugin(Plugin):
+    """图片能力插件：向节点插入位图/矢量图并随支持格式导出。
+
+    JSON 中 ``type: "image"`` 会构造本类型。核心负责图片读取、布局、渲染
+    与 XMind 资源打包；插件只声明可插入的扩展名和显示尺寸上限。
+    """
+
+    #: 允许导入的图片扩展名
+    extensions: tuple[str, ...] = ("jpg", "jpeg", "png", "gif", "svg", "webp")
+    #: 节点内图片的最大显示宽/高（像素）
+    max_width: float = 240.0
+    max_height: float = 200.0
+    #: 右键菜单/工具栏文案
+    label: str = "插入图片…"
+    #: 支持将图片真正嵌入文件的格式
+    embedded_formats: list[str] = field(default_factory=lambda: ["xmind"])
+    #: 多个图片插件时的优先顺序
+    priority: int = 100
+
+
+@dataclass
+class AIPlugin(Plugin):
+    """AI 辅助插件：声明视觉/文字 API 预设、提示词与工作台入口。
+
+    JSON 中 ``type: "ai"`` 会构造本类型。网络请求、文件读取和导图生成由宿主
+    ``ai_client.py`` 实现，插件本身只负责提供可编辑的预设与内置提示词。
+    """
+
+    #: 视觉模型预设：[{id,label,kind,base_url,model}]
+    vision_providers: list[dict] = field(default_factory=list)
+    #: 文字模型默认配置：{url, model}
+    text_defaults: dict = field(default_factory=dict)
+    #: 内置提示词：image_to_map / files_to_map / folder_relations / folder_review
+    prompts: dict = field(default_factory=dict)
+    #: 「插件」菜单中的工作台入口名称
+    workbench_label: str = "AI 工作台"
+    priority: int = 100
+
+
+@dataclass
+class WorkflowPlugin(Plugin):
+    """schema 4 通用插件：贡献能力 + 声明菜单/命令工作流。
+
+    ``contributions`` 可包含 ``formats``、``phylo``、``editor``、``image``、
+    ``ai`` 等能力声明；``commands`` 使用宿主通用步骤执行。这样新增插件
+    不再需要增加新的顶层 ``type``。
+    """
+
+    schema: int = 4
+    contributions: dict = field(default_factory=dict)
+    commands: dict = field(default_factory=dict)
+    menus: list = field(default_factory=list)
+    permissions: list = field(default_factory=list)
+    #: 展开后的宿主能力子插件，供启用/禁用时级联
+    children: list[Plugin] = field(default_factory=list)
+    priority: int = 100
+
+
 class PluginAPI(Protocol):
     """传给 ``Plugin.setup`` 的受限注册接口。"""
 
@@ -212,6 +271,15 @@ class PluginAPI(Protocol):
 
     def register_editor(self, plugin: EditorPlugin) -> None:
         """注册一个节点编辑能力插件。"""
+
+    def register_image(self, plugin: ImagePlugin) -> None:
+        """注册一个图片能力插件。"""
+
+    def register_ai(self, plugin: AIPlugin) -> None:
+        """注册一个 AI 能力插件。"""
+
+    def register_workflow(self, plugin: WorkflowPlugin) -> None:
+        """注册一个 schema 4 通用工作流插件。"""
 
     def warn(self, message: str) -> None:
         """向加载错误列表写入一条提示。"""

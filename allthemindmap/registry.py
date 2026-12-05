@@ -32,6 +32,14 @@ def _write_pdf(doc: MapDocument, path: str) -> None:
     svg_render.export_pdf(svg, path, plugin_manager.export_settings())
 
 
+def _write_png(doc: MapDocument, path: str) -> None:
+    svg_render.export_raster(doc, path, "png")
+
+
+def _write_jpg(doc: MapDocument, path: str) -> None:
+    svg_render.export_raster(doc, path, "jpg")
+
+
 def _write_mmap(doc: MapDocument, path: str) -> None:
     mindmanager.write_mindmanager(doc, path, zipped=True)
 
@@ -55,6 +63,9 @@ FORMATS: dict[str, FormatSpec] = {
     "markdown": FormatSpec("markdown", "Markdown", markdown_fmt.parse_markdown, markdown_fmt.write_markdown),
     "svg": FormatSpec("svg", "SVG 矢量图", svg_render.parse_svg, _write_svg, vector=True),
     "pdf": FormatSpec("pdf", "PDF 文档（矢量）", None, _write_pdf),
+    "png": FormatSpec("png", "PNG 位图", None, _write_png),
+    "jpg": FormatSpec("jpg", "JPEG 位图", None, _write_jpg),
+    "jpeg": FormatSpec("jpeg", "JPEG 位图", None, _write_jpg),
 }
 
 #: 启动时加载外部插件；重复调用是安全的。

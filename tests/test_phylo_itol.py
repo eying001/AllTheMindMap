@@ -11,11 +11,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio import registry, svg_render  # noqa: E402
-from mindmap_studio.plugins import PluginManager  # noqa: E402
-from mindmap_studio.plugins.api import API_VERSION  # noqa: E402
-from mindmap_studio.plugins.phylo import parse_newick  # noqa: E402
-from mindmap_studio.plugins.phylo_itol import (  # noqa: E402
+from allthemindmap import registry, svg_render  # noqa: E402
+from allthemindmap.plugins import PluginManager  # noqa: E402
+from allthemindmap.plugins.api import API_VERSION  # noqa: E402
+from allthemindmap.plugins.phylo import parse_newick  # noqa: E402
+from allthemindmap.plugins.phylo_itol import (  # noqa: E402
     load_datasets, parse_itol_datasets,
 )
 
@@ -47,7 +47,7 @@ class ItolPluginTests(unittest.TestCase):
         self.assertEqual(API_VERSION, 3)
         self.assertEqual(self.manager.phylo_config().get("engine"), "itol")
         snapshot = self.manager.snapshot()[0]
-        self.assertEqual(snapshot["kind"], "进化树")
+        self.assertEqual(snapshot["kind"], "工作流")
 
     def test_dataset_file_parses_all_types(self) -> None:
         text = (PLUGIN_DIR / "example_tree.annotations.txt").read_text(encoding="utf-8-sig")

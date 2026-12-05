@@ -17,8 +17,8 @@ from typing import Any, Callable
 
 from ..model import MapDocument, MindNode
 from .api import (
-    API_VERSION, EdgeStyle, EditorPlugin, FormatPlugin, NodeStyle, PhyloPlugin,
-    ThemePlugin,
+    API_VERSION, AIPlugin, EdgeStyle, EditorPlugin, FormatPlugin, ImagePlugin,
+    NodeStyle, PhyloPlugin, ThemePlugin, WorkflowPlugin,
 )
 
 
@@ -634,7 +634,7 @@ class JsonPhylo(PhyloPlugin):
 # 构建与校验
 # --------------------------------------------------------------------------
 
-def build_json_plugin(data: dict, source: str = "") -> FormatPlugin | JsonTheme | JsonPhylo | EditorPlugin:
+def build_json_plugin(data: dict, source: str = "") -> FormatPlugin | JsonTheme | JsonPhylo | EditorPlugin | ImagePlugin | AIPlugin | WorkflowPlugin:
     if not isinstance(data, dict):
         raise JsonPluginError("插件根节点必须是 JSON 对象")
     api_version = int(data.get("api_version", API_VERSION))
@@ -652,6 +652,36 @@ def build_json_plugin(data: dict, source: str = "") -> FormatPlugin | JsonTheme 
         enabled=bool(data.get("enabled", True)),
         source=source,
     )
+
+    schema = int(data.get("schema", 0) or 0)
+    if schema >= 4 or kind in ("workflow", "declarative"):
+        contributions = data.get("contributes") or data.get("contributions") or {}
+        if not isinstance(contributions, dict):
+            raise JsonPluginError("schema 4 插件的 contributes 必须是对象")
+        commands = contributions.get("commands") or data.get("commands") or {}
+        if isinstance(commands, list):
+            commands = {
+                str(item.get("id")): item
+                for item in commands
+                if isinstance(item, dict) and item.get("id")
+            }
+        if not isinstance(commands, dict):
+            raise JsonPluginError("contributes.commands 必须是对象或数组")
+        menus = contributions.get("menus") or data.get("menus") or []
+        if not isinstance(menus, list):
+            raise JsonPluginError("contributes.menus 必须是数组")
+        permissions = data.get("permissions") or contributions.get("permissions") or []
+        if not isinstance(permissions, list):
+            raise JsonPluginError("permissions 必须是数组")
+        return WorkflowPlugin(
+            schema=schema or 4,
+            contributions=dict(contributions),
+            commands={str(k): dict(v) for k, v in commands.items() if isinstance(v, dict)},
+            menus=[dict(item) for item in menus if isinstance(item, dict)],
+            permissions=[str(item) for item in permissions],
+            priority=int(data.get("priority", 100)),
+            **common,
+        )
 
     if kind == "format":
         extensions = tuple(
@@ -757,6 +787,42 @@ def build_json_plugin(data: dict, source: str = "") -> FormatPlugin | JsonTheme 
             **common,
         )
 
+    if kind == "ai":
+        providers = data.get("vision_providers") or []
+        if not isinstance(providers, list):
+            raise JsonPluginError("ai.vision_providers 必须是数组")
+        text_defaults = data.get("text_defaults") or {}
+        if not isinstance(text_defaults, dict):
+            raise JsonPluginError("ai.text_defaults 必须是对象")
+        prompts = data.get("prompts") or {}
+        if not isinstance(prompts, dict):
+            raise JsonPluginError("ai.prompts 必须是对象")
+        return AIPlugin(
+            vision_providers=[dict(item) for item in providers if isinstance(item, dict)],
+            text_defaults=dict(text_defaults),
+            prompts=dict(prompts),
+            workbench_label=str(data.get("workbench_label") or "AI 工作台"),
+            priority=int(data.get("priority", 100)),
+            **common,
+        )
+
+    if kind == "image":
+        extensions = data.get("extensions") or ["jpg", "jpeg", "png", "gif", "svg", "webp"]
+        if not isinstance(extensions, list):
+            raise JsonPluginError("image.extensions 必须是数组")
+        embedded = data.get("embedded_formats") or ["xmind"]
+        if not isinstance(embedded, list):
+            raise JsonPluginError("image.embedded_formats 必须是数组")
+        return ImagePlugin(
+            extensions=tuple(str(ext).lower().lstrip(".") for ext in extensions),
+            max_width=float(data.get("max_width") or 240),
+            max_height=float(data.get("max_height") or 200),
+            label=str(data.get("label") or "插入图片…"),
+            embedded_formats=[str(fmt).lower() for fmt in embedded],
+            priority=int(data.get("priority", 100)),
+            **common,
+        )
+
     if kind == "editor":
         routing = str(data.get("edge_routing") or "bezier").lower()
         if routing not in ("bezier", "orthogonal"):
@@ -773,7 +839,7 @@ def build_json_plugin(data: dict, source: str = "") -> FormatPlugin | JsonTheme 
             **common,
         )
 
-    raise JsonPluginError("type 必须是 format、theme、phylo 或 editor")
+    raise JsonPluginError("type 必须是 format、theme、phylo、editor、image 或 ai")
 
 
 def load_json_plugin(path: str | Path) -> FormatPlugin | JsonTheme:

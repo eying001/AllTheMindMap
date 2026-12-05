@@ -15,7 +15,7 @@ python main.py
 ## 提交前检查
 
 ```bash
-python -m compileall -q mindmap_studio main.py tests
+python -m compileall -q allthemindmap main.py tests
 python -m unittest discover -s tests -v
 ```
 
@@ -24,7 +24,7 @@ python -m unittest discover -s tests -v
 ## 代码约定
 
 - 统一数据模型是 `MapDocument` / `MindNode`；格式解析只负责转换成这棵树，不要把格式专有结构带进渲染层。
-- 新增格式请放在 `mindmap_studio/formats/`，并在 `mindmap_studio/registry.py` 注册；可独立发布的格式更推荐做成 JSON 插件，见 [PLUGINS.md](PLUGINS.md)。
+- 新增格式请放在 `allthemindmap/formats/`，并在 `allthemindmap/registry.py` 注册；可独立发布的格式更推荐做成 JSON 插件，见 [PLUGINS.md](PLUGINS.md)。
 - 插件只写 JSON 文件，通用插件放在 `examples/plugins/`，进化树插件放在 `examples/phylo/`，本地插件放在 `plugins/`；不要依赖 Python/JS 代码，也不要直接修改主程序内部注册表。
 - 渲染相关改动请同时检查 GUI 预览、SVG 文件与 PNG 导出结果一致。
 

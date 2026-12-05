@@ -1,6 +1,6 @@
 # iTOL 风格进化树插件（API v3）
 
-`itol_style.json` 是 MindMapStudio 的 JSON 声明式进化树插件，目标是提供接近 iTOL 的
+`itol_style.json` 是 AllTheMindMap 的 JSON 声明式进化树插件，目标是提供接近 iTOL 的
 **Newick 读取 + 出版级美化**能力，并保持单文件数据（树 + 注释）即可交付。
 
 ---
@@ -14,7 +14,7 @@
 3. 把 `itol_style.json` 放进 `plugins/`，或设置：
 
 ```text
-MINDMAP_STUDIO_PLUGINS=D:\path\to\phylo_itol
+ALLTHEMINDMAP_PLUGINS=D:\path\to\phylo_itol
 ```
 
 > 与旧版 `phylo_newick.json` 二选一安装：两者都注册 `.nwk`，同时启用会争用扩展名。
@@ -104,7 +104,7 @@ B	1	0	1	0
 | `BINARY` | 叶标签、0/1 序列 | 实心/空心方块矩阵 / 圆环矩阵 |
 
 也支持在插件 JSON 里用 `datasets` 内联（无需注释文件），格式见
-`mindmap_studio/plugins/phylo_itol.py` 的 `_normalize_dataset`。
+`allthemindmap/plugins/phylo_itol.py` 的 `_normalize_dataset`。
 
 ---
 

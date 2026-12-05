@@ -17,11 +17,11 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from mindmap_studio import editing, fonts, gui as gui_module  # noqa: E402
-from mindmap_studio.editor_gui import ShapeDialog  # noqa: E402
-from mindmap_studio.gui import MainWindow  # noqa: E402
-from mindmap_studio.plugins import PluginManager  # noqa: E402
-from mindmap_studio.plugins.phylo_gui import PhyloDialog  # noqa: E402
+from allthemindmap import editing, fonts, gui as gui_module  # noqa: E402
+from allthemindmap.editor_gui import ShapeDialog  # noqa: E402
+from allthemindmap.gui import MainWindow  # noqa: E402
+from allthemindmap.plugins import PluginManager  # noqa: E402
+from allthemindmap.plugins.phylo_gui import PhyloDialog  # noqa: E402
 
 
 class CanvasInteractionTests(unittest.TestCase):
@@ -137,7 +137,7 @@ class CanvasInteractionTests(unittest.TestCase):
             "font_size": 24,
             "text_color": "#FF0000",
         }
-        with patch("mindmap_studio.text_gui.TextFormatDialog") as dialog_cls:
+        with patch("allthemindmap.text_gui.TextFormatDialog") as dialog_cls:
             dialog_cls.return_value.exec.return_value = gui_module.QDialog.DialogCode.Accepted
             dialog_cls.return_value.values.return_value = payload
             window.rename_node(node)
@@ -188,7 +188,7 @@ class CanvasInteractionTests(unittest.TestCase):
         window.select_node(node)
         with patch.object(gui_module.plugin_manager, "editor_shape_editing",
                           return_value=True), \
-             patch("mindmap_studio.editor_gui.ShapeDialog") as dialog_cls:
+             patch("allthemindmap.editor_gui.ShapeDialog") as dialog_cls:
             dialog_cls.return_value.exec.return_value = gui_module.QDialog.DialogCode.Rejected
             window.add_child_topic_dialog()
         self.assertEqual(len(node.children), before)

@@ -20,7 +20,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile
-        run: python -m compileall -q mindmap_studio main.py tests
+        run: python -m compileall -q allthemindmap main.py tests
       - name: Test
         shell: bash
         run: |

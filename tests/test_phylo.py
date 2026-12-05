@@ -12,12 +12,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio import registry, svg_render  # noqa: E402
-from mindmap_studio.model import MapDocument, MindNode  # noqa: E402
-from mindmap_studio.plugins import PluginManager  # noqa: E402
-from mindmap_studio.plugins.api import API_VERSION  # noqa: E402
-from mindmap_studio.plugins.json_plugins import build_json_plugin  # noqa: E402
-from mindmap_studio.plugins.phylo import (  # noqa: E402
+from allthemindmap import registry, svg_render  # noqa: E402
+from allthemindmap.model import MapDocument, MindNode  # noqa: E402
+from allthemindmap.plugins import PluginManager  # noqa: E402
+from allthemindmap.plugins.api import API_VERSION  # noqa: E402
+from allthemindmap.plugins.json_plugins import build_json_plugin  # noqa: E402
+from allthemindmap.plugins.phylo import (  # noqa: E402
     diagnose, heat_color, parse_newick, phylo_layout,
 )
 

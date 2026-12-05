@@ -1,4 +1,4 @@
-# MindMapStudio
+# AllTheMindMap
 
 多格式思维导图互转、SVG 矢量预览、字体与配色编辑工具。基于 Python + PySide6，提供图形界面和命令行两种用法。
 
@@ -12,7 +12,7 @@
 - 导出：`svg`、`pdf`（矢量）、`png`（仅图形界面菜单）、`xmind`、`opml`、`mm`、`mmap`、`xmmap`、`mmat`、`xmmat`、`twdx`、`md`。
 - **新建空白导图**：`Ctrl+N` 新建空白树状图，默认保存为 OPML；首次 `Ctrl+S` 直接弹出 `.opml` 保存对话框。
 - **多文件选项卡**：每个打开的文件独立标签页，画布、大纲、选择、撤销栈互不干扰；可关闭/切换/重复打开聚焦原标签（`Ctrl+W` 关闭当前标签）。
-- **从文件启动**：支持 `MindMapStudio.exe "文件.opml"`，或在 Windows“打开方式”中选择本程序后直接打开图形界面并加载文件；设置默认应用仍需用户在 Windows 中手动确认。
+- **从文件启动**：支持 `AllTheMindMap.exe "文件.opml"`，或在 Windows“打开方式”中选择本程序后直接打开图形界面并加载文件；设置默认应用仍需用户在 Windows 中手动确认。
 - **字体**：独立“文本字体”工具栏读取本机字体库；内置 `Source Han Sans CN Heavy`（思源黑体），随软件分发并作为默认字体；文档字体写入 SVG 元数据，换电脑缺失时自动回退到内置字体。
 - **逐主题文字格式**：重命名对话框可同时设置字体/字号/颜色；右键主题可打开“文字格式”；主题字体默认思源黑体。
 - 以 SVG 矢量图预览，支持滚轮无级缩放、拖拽平移、适应窗口。
@@ -33,7 +33,7 @@ python -m venv .venv
 # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 python main.py
-# 可选：安装为命令 mindmap-studio / mindmap-studio-gui
+# 可选：安装为命令 allthemindmap / allthemindmap-gui
 pip install -e .
 ```
 
@@ -92,14 +92,14 @@ F2     重命名主题      Ctrl+↑/↓ 上移/下移      Ctrl+Z/Y 撤销/重�
 ## 目录结构
 
 ```text
-MindMapStudio/
+AllTheMindMap/
 ├── main.py                  # 程序入口
 ├── requirements.txt         # 运行依赖
 ├── pyproject.toml           # 项目元数据与可选安装
 ├── CHANGELOG.md             # 更新记录
 ├── AI-NOTICE.md             # AI 生成声明
 ├── .github/workflows/       # CI
-├── mindmap_studio/
+├── allthemindmap/
 │   ├── model.py             # 统一数据模型
 │   ├── shapes.py            # 节点形状几何（矩形/多边形/星形/钢笔等）
 │   ├── layout.py            # 自动布局、节点偏移与连线路径
@@ -135,5 +135,5 @@ python -m unittest discover -s tests -v
 
 - 项目源代码：[MIT License](LICENSE)。
 - 内置字体 `Source Han Sans CN Heavy`：SIL Open Font License 1.1，
-  许可见 `mindmap_studio/assets/fonts/LICENSE-SourceHanSans.txt`；
+  许可见 `allthemindmap/assets/fonts/LICENSE-SourceHanSans.txt`；
   字体文件可再分发，但需保留该许可说明。

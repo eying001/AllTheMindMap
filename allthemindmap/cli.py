@@ -30,12 +30,12 @@ def _apply_style(doc, rules: list[str], attr: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="MindMapStudio",
+        prog="AllTheMindMap",
         description="多格式思维导图互转与 SVG 矢量导出工具",
     )
     parser.add_argument("-i", "--input", action="append", default=[], help="输入思维导图文件（可重复）")
     parser.add_argument("-o", "--output", action="append", default=[], help="输出文件（可重复，与输入一一对应）")
-    parser.add_argument("-t", "--to", help="目标格式，逗号分隔：svg,opml,xmind,mm,xmmap,mmap,mmat,xmmat,twdx,md")
+    parser.add_argument("-t", "--to", help="目标格式，逗号分隔：svg,pdf,png,jpg,opml,xmind,mm,xmmap,mmap,mmat,xmmat,twdx,md")
     parser.add_argument("--outdir", help="多格式导出时的输出目录")
     parser.add_argument("--font", help="设置整张导图的字体族，例如 Source Han Sans CN 或 Arial")
     parser.add_argument("--fill", action="append", default=[], help="设置节点填充色：节点ID或标题=#RRGGBB")

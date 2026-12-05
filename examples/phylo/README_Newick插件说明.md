@@ -1,7 +1,7 @@
-# MindMapStudio Newick 进化树插件（API v2）
+# AllTheMindMap Newick 进化树插件（API v2）
 
 这个目录里的 `phylo_newick.json` 是一个 **JSON 声明式插件**，不需要 Python/JS 编程。
-它把 MindMapStudio 升级为可用的进化树查看/美化工具：原生读取 Newick、环形/扇形/矩形布局、
+它把 AllTheMindMap 升级为可用的进化树查看/美化工具：原生读取 Newick、环形/扇形/矩形布局、
 分支长度、数据集注释（颜色 / 条纹 / 热力图 / 符号）、图例、出版级 SVG/PDF 导出与错误诊断。
 
 ---
@@ -13,7 +13,7 @@
 设置环境变量后启动软件：
 
 ```text
-MINDMAP_STUDIO_PLUGINS=D:\path\to\MindMapStudio-Newick插件
+ALLTHEMINDMAP_PLUGINS=D:\path\to\AllTheMindMap-Newick插件
 ```
 
 软件启动时会直接从桌面目录读取 `phylo_newick.json`，菜单 **插件 → Newick 进化树插件 · 进化树工作台…** 随即可用。软件升级或重装都不会影响桌面上的插件文件。

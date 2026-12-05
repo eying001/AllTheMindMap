@@ -10,10 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio import editing  # noqa: E402
-from mindmap_studio.layout import layout, wrap_text  # noqa: E402
-from mindmap_studio.registry import READABLE, WRITABLE, read_document, write_document  # noqa: E402
-from mindmap_studio.svg_render import render_svg  # noqa: E402
+from allthemindmap import editing  # noqa: E402
+from allthemindmap.layout import layout, wrap_text  # noqa: E402
+from allthemindmap.registry import READABLE, WRITABLE, read_document, write_document  # noqa: E402
+from allthemindmap.svg_render import render_svg  # noqa: E402
 from tests.make_samples import OUT, sample_doc  # noqa: E402
 
 EXPECTED_NODES = sample_doc().node_count

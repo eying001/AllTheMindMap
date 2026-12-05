@@ -1,6 +1,6 @@
-# MindMapStudio 插件开发说明（JSON）
+# AllTheMindMap 插件开发说明（JSON）
 
-MindMapStudio 的插件**只用 JSON 编写**，不需要 Python 或 JavaScript 编程，也不需要修改或重新编译源码。插件分四类：
+AllTheMindMap 的插件**只用 JSON 编写**，不需要 Python 或 JavaScript 编程，也不需要修改或重新编译源码。插件分四类：
 
 1. **格式插件 `type: "format"`**：增加可读取/可导出的思维导图或树状图文件格式。
 2. **美化插件 `type: "theme"`**：修改画布背景、节点形状与配色、字体、连线样式，或注入 SVG 片段。
@@ -19,7 +19,7 @@ MindMapStudio 的插件**只用 JSON 编写**，不需要 Python 或 JavaScript 
 | 拖入安装 | 打开菜单 **插件 → 插件管理…**，把 `.json` 插件文件拖进窗口中的虚线区域，自动校验、复制并加载。 |
 | 按钮安装 | 在插件管理窗口点击 **安装插件…** 选择 `.json` 文件；同名插件会询问是否覆盖。 |
 
-也可设置环境变量 `MINDMAP_STUDIO_PLUGINS` 指向额外插件目录（多个目录用系统路径分隔符分隔）。
+也可设置环境变量 `ALLTHEMINDMAP_PLUGINS` 指向额外插件目录（旧名 `MINDMAP_STUDIO_PLUGINS` 仍兼容）（多个目录用系统路径分隔符分隔）。
 
 安装后插件立即生效：新增格式会进入打开/导出对话框和命令行，美化主题会在下一次预览时应用。GUI 的插件管理窗口可查看错误、启用/禁用插件（状态持久化），并可重新加载。功能入口按插件动态生成：**只有启用进化树插件时**，“插件”菜单才会出现对应的“进化树工作台”项；插件被禁用或移除后该项自动消失，多个插件则各显示一项。
 
@@ -436,11 +436,74 @@ A	0.18	0.82	0.95
 - 扩展名与内置格式（`.opml`、`.xmind`、`.mm`、`.mmap` 等）冲突时，内置格式优先，插件扩展会被忽略。
 - 未启用 `type: "phylo"` 插件时，核心不会导入 `phylo*` 模块：菜单里没有进化树入口，格式列表中也没有 `.nwk/.newick/.tre`，软件行为与普通思维导图工具一致。
 - 主题渲染会在每次预览时执行；JSON 声明式规则天然是幂等的，不会因反复预览而改变结果。
-- 插件只是配置数据，不执行任意代码，不会访问文件系统或网络。
-- 若项目目录只读导致插件无法写入，请把源码复制到可写目录，或用 `MINDMAP_STUDIO_PLUGINS` 指向一个可写目录后再安装插件。
+- 旧版 `type` 插件只是声明式配置；schema 4 工作流可以按声明步骤访问文件/网络/API，安装前请检查 `permissions` 与步骤内容。
+- 若项目目录只读导致插件无法写入，请把源码复制到可写目录，或用 `ALLTHEMINDMAP_PLUGINS` 指向一个可写目录后再安装插件。
 
 ---
 
 ## 8. 贡献插件
 
 把通用插件放进 `examples/plugins/`，在 PR 中附上用途说明、示例输入和效果截图。插件文件格式保持稳定；破坏性变更会提升 `API_VERSION`。
+
+
+---
+
+## 9. schema 4：通用插件与工作流
+
+从 schema 4 开始，插件不再需要新增顶层 `type`。一个 JSON 文件可以同时贡献格式、主题、节点编辑、图片、进化树等能力，也可以声明菜单与工作流命令。
+
+```json
+{
+  "schema": 4,
+  "name": "示例插件",
+  "version": "1.0.0",
+  "permissions": ["fs.read", "net", "ai", "doc.write"],
+  "contributes": {
+    "formats": [
+      {
+        "extensions": ["myext"],
+        "label": "我的格式",
+        "read": {"kind": "lines"},
+        "write": {"kind": "lines"}
+      }
+    ],
+    "editor": {"node_drag": true, "shape_editor": true},
+    "image": {"extensions": ["png", "svg"]},
+    "themes": {"background": "#0F172A", "rules": []},
+    "phylo": {"extensions": ["nwk"], "read": {"kind": "newick"}},
+    "commands": {
+      "my_command": {
+        "title": "批量处理…",
+        "input": "files",
+        "steps": [
+          {"call": "fs.collect"},
+          {"call": "http.request", "url": "https://example.com/api", "method": "POST"},
+          {"call": "doc.from_tree"}
+        ]
+      }
+    },
+    "menus": [
+      {"label": "批量处理…", "command": "my_command"}
+    ]
+  }
+}
+```
+
+### 工作流步骤
+
+| `call` | 说明 |
+| --- | --- |
+| `fs.collect` | 收集 `input` 指定的文件/文件夹并提取文本 |
+| `ai.vision` | 调用视觉模型；`prompt` 指向 `contributes.ai.prompts` |
+| `ai.chat` | 调用文字模型；`prompt` 指向内置提示词 |
+| `http.request` | 通用 HTTP 请求，支持 method/headers/body |
+| `template.render` | 简单占位符模板 |
+| `doc.from_tree` | 把当前响应解析为 JSON 主题树并保存 XMind/OPML |
+
+`input` 可为 `images`、`files`、`folder` 或 `none`。工作流会为每个命令生成“插件”菜单项；API 设置保存在本机 QSettings。
+
+### 兼容性
+
+- 旧版 `type: "format" / "theme" / "phylo" / "editor" / "image" / "ai"` 继续可用；
+- schema 4 的 `contributes` 会被展开成对应的宿主能力；
+- 复杂插件可继续使用 `workbench_label` 工作台；后续可加入 JS 运行时作为逃生舱。

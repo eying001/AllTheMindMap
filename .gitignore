@@ -24,7 +24,7 @@ Thumbs.db
 # 本地插件与运行产物
 plugins/*
 !plugins/.gitkeep
-MindMapStudio-cli.log
+AllTheMindMap-cli.log
 
 # 构建与发布产物
 build/

@@ -12,13 +12,13 @@ def _looks_like_cli(args: list[str]) -> bool:
 def main() -> int:
     args = sys.argv[1:]
     if args and _looks_like_cli(args):
-        from mindmap_studio.cli import main as cli_main
+        from allthemindmap.cli import main as cli_main
         return cli_main(args)
     if args:
-        # Windows“打开方式”会以 MindMapStudio.exe "文件路径" 启动
-        from mindmap_studio.gui import run_gui
+        # Windows“打开方式”会以 AllTheMindMap.exe "文件路径" 启动
+        from allthemindmap.gui import run_gui
         return run_gui(argv=[sys.argv[0]], files=args)
-    from mindmap_studio.gui import run_gui
+    from allthemindmap.gui import run_gui
     return run_gui()
 
 

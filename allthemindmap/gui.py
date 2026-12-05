@@ -6,8 +6,8 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRectF, Qt, QPointF, QSettings, QItemSelectionModel
-from PySide6.QtGui import QAction, QActionGroup, QColor, QImage, QPainter, QPen
+from PySide6.QtCore import QByteArray, QRectF, Qt, QPointF, QSettings, QItemSelectionModel, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QImage, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QGraphicsSvgItem
 from PySide6.QtWidgets import (
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
-from . import __version__, editing, fonts
+from . import __version__, editing, fonts, images
 from .layout import LayoutResult
 from .model import MapDocument, MindNode
 from .plugins import plugin_manager
@@ -227,12 +227,20 @@ class PluginDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         install_button = QPushButton("安装插件…", self)
+        open_folder_button = QPushButton("打开插件文件夹", self)
+        self.uninstall_button = QPushButton("卸载选中插件", self)
+        self.uninstall_button.setEnabled(False)
         reload_button = QPushButton("重新加载插件", self)
         buttons.addButton(install_button, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(open_folder_button, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(self.uninstall_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(reload_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(self.reject)
         install_button.clicked.connect(self.choose_plugin)
+        open_folder_button.clicked.connect(self.open_plugin_folder)
+        self.uninstall_button.clicked.connect(self.uninstall_selected_plugin)
         reload_button.clicked.connect(self.reload_plugins)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(buttons)
         self.populate()
 
@@ -256,6 +264,77 @@ class PluginDialog(QDialog):
             "加载错误：" + "；".join(errors) if errors else "没有加载错误。"
         )
         self._populating = False
+        self.uninstall_button.setEnabled(False)
+
+    def _selection_changed(self) -> None:
+        row = self.table.currentRow()
+        self.uninstall_button.setEnabled(
+            row >= 0 and self.table.item(row, 1) is not None
+        )
+
+    def open_plugin_folder(self) -> None:
+        folders = plugin_manager.plugin_dirs()
+        if not folders:
+            QMessageBox.information(self, "插件文件夹", "没有可用的插件目录。")
+            return
+        folder = folders[0]
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "插件文件夹", f"无法创建目录：{exc}")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            QMessageBox.warning(self, "插件文件夹", f"无法打开：{folder}")
+
+    def uninstall_selected_plugin(self) -> None:
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        name_item = self.table.item(row, 1)
+        if name_item is None:
+            return
+        name = name_item.text()
+        plugin = plugin_manager.find(name)
+        if plugin is None:
+            QMessageBox.warning(self, "卸载插件", f"未找到插件：{name}")
+            return
+        source = Path(plugin.source).resolve() if plugin.source else None
+        managed = (plugin_manager.plugin_dirs()[0]).resolve()
+        allowed = False
+        if source is not None:
+            try:
+                source.relative_to(managed)
+                allowed = True
+            except ValueError:
+                allowed = False
+        if not allowed:
+            QMessageBox.information(
+                self, "无法卸载",
+                "该插件来自示例或外部插件目录，插件管理只能卸载主插件目录中的插件。\n"
+                f"来源：{source or '未知'}",
+            )
+            return
+        answer = QMessageBox.question(
+            self, "卸载插件",
+            f"确定卸载“{name}”吗？\n\n将删除：{source}\n"
+            "删除后相关格式/主题/菜单会立即消失。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            plugin_manager.uninstall(name)
+            settings = QSettings("AllTheMindMap", "AllTheMindMap")
+            raw = settings.value("plugins/disabled", [])
+            disabled = [str(value) for value in raw] if isinstance(raw, (list, tuple)) else []
+            settings.setValue("plugins/disabled", [value for value in disabled if value != name])
+            plugin_manager.load_all(force=True)
+            apply_disabled_plugins()
+            self.populate()
+            self.reload_requested = True
+            self.status_label.setText(f"已卸载：{name}")
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "卸载失败", f"{type(exc).__name__}: {exc}")
 
     def on_item_changed(self, item: QTableWidgetItem) -> None:
         if self._populating or item.column() != 0:
@@ -267,7 +346,7 @@ class PluginDialog(QDialog):
         enabled = item.checkState() == Qt.CheckState.Checked
         plugin_manager.set_enabled(name, enabled)
 
-        settings = QSettings("MindMapStudio", "MindMapStudio")
+        settings = QSettings("AllTheMindMap", "AllTheMindMap")
         raw = settings.value("plugins/disabled", [])
         disabled = [str(value) for value in raw] if isinstance(raw, (list, tuple)) else []
         if enabled:
@@ -319,7 +398,7 @@ class PluginDialog(QDialog):
 
 def apply_disabled_plugins() -> None:
     """把用户禁用的插件状态应用到全局插件管理器。"""
-    settings = QSettings("MindMapStudio", "MindMapStudio")
+    settings = QSettings("AllTheMindMap", "AllTheMindMap")
     raw = settings.value("plugins/disabled", [])
     names = [str(value) for value in raw] if isinstance(raw, (list, tuple)) else []
     for name in names:
@@ -380,7 +459,7 @@ class DocumentTab(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"MindMapStudio - 多格式思维导图转换器 v{__version__}")
+        self.setWindowTitle(f"AllTheMindMap - 多格式思维导图转换器 v{__version__}")
         self.resize(1250, 820)
         fonts.ensure_bundled_font()
         self._updating_tree = False
@@ -527,12 +606,12 @@ class MainWindow(QMainWindow):
         self.tabs.setTabToolTip(index, f"{tip}（未保存）" if tab.modified else tip)
         if tab is self._current_tab():
             # 星号只放在选项卡上；窗口标题保持软件名 + 文件名，不放未保存标记
-            self.setWindowTitle(f"MindMapStudio - {name}")
+            self.setWindowTitle(f"AllTheMindMap - {name}")
 
     def _on_tab_changed(self, index: int) -> None:
         if index < 0:
             self.setWindowTitle(
-                f"MindMapStudio - 多格式思维导图转换器 v{__version__}"
+                f"AllTheMindMap - 多格式思维导图转换器 v{__version__}"
             )
             self.sync_editor_actions()
             if getattr(self, "empty_hint", None) is not None:
@@ -775,6 +854,7 @@ class MainWindow(QMainWindow):
         menu.addAction("导出…", self.action_export)
         menu.addSeparator()
         menu.addAction("导出 PNG 图片…", self.action_export_png)
+        menu.addAction("导出 JPG 图片…", self.action_export_jpg)
         menu.addSeparator()
         menu.addAction("退出", self.close)
         edit_menu = self.menuBar().addMenu("编辑")
@@ -796,6 +876,9 @@ class MainWindow(QMainWindow):
         self.shape_action.setShortcut("Ctrl+Shift+F")
         self.shape_action.triggered.connect(self.edit_shape)
         edit_menu.addAction(self.shape_action)
+        self.image_action = QAction("插入图片…", self)
+        self.image_action.triggered.connect(self.insert_image)
+        edit_menu.addAction(self.image_action)
         self.routing_menu = edit_menu.addMenu("连线方式")
         self.routing_group = QActionGroup(self)
         self.routing_group.setExclusive(True)
@@ -994,23 +1077,28 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "导出失败", f"{type(exc).__name__}: {exc}")
 
     def action_export_png(self) -> None:
-        if self.doc is None or self.layout_result is None:
+        self._export_bitmap("png")
+
+    def action_export_jpg(self) -> None:
+        self._export_bitmap("jpg")
+
+    def _export_bitmap(self, fmt: str) -> None:
+        if self.doc is None:
             QMessageBox.information(self, "提示", "请先打开一个思维导图文件。")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "导出 PNG 图片", "mindmap.png", "PNG (*.png)")
+        label = "PNG" if fmt == "png" else "JPG"
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"导出 {label} 图片", f"mindmap.{fmt}",
+            f"{label} (*.{fmt})",
+        )
         if not path:
             return
-        svg, layout_result = render_svg(self.doc, self.layout_result)
-        renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
-        scale = 2
-        image = QImage(int(layout_result.width) * scale, int(layout_result.height) * scale,
-                       QImage.Format.Format_ARGB32)
-        image.fill(QColor("#ffffff"))
-        painter = QPainter(image)
-        renderer.render(painter, QRectF(0, 0, image.width(), image.height()))
-        painter.end()
-        image.save(path)
-        self.statusBar().showMessage(f"已导出 PNG: {path}")
+        try:
+            write_document(self.doc, path, fmt)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导出失败", f"{type(exc).__name__}: {exc}")
+            return
+        self.statusBar().showMessage(f"已导出 {label}: {path}")
 
     # ------------------------------ 预览与选择 ------------------------------
 
@@ -1421,6 +1509,11 @@ class MainWindow(QMainWindow):
             color_menu = menu.addMenu("图形颜色")
             color_menu.addAction("填充颜色…", lambda: self.edit_color("fill"))
             color_menu.addAction("边框颜色…", lambda: self.edit_color("border"))
+        if plugin_manager.image_enabled():
+            label = "更换图片…" if node.image else plugin_manager.image_label()
+            menu.addAction(label, lambda: self.insert_image(node))
+            if node.image:
+                menu.addAction("移除图片", lambda: self.remove_image(node))
         menu.addSeparator()
         menu.addAction("重命名主题…", lambda: self.rename_node(node))
         menu.addAction("删除主题", self.delete_node)
@@ -1546,11 +1639,75 @@ class MainWindow(QMainWindow):
         self.routing_menu.menuAction().setVisible(enabled)
         action.setEnabled(enabled and self.doc is not None
                          and self.selected_node() is not None)
+        image_action = getattr(self, "image_action", None)
+        if image_action is not None:
+            image_enabled = plugin_manager.image_enabled()
+            image_action.setVisible(image_enabled)
+            image_action.setEnabled(image_enabled and self.doc is not None
+                                    and self.selected_node() is not None)
         mode = None
         if self.doc is not None:
             mode = self.doc.meta.get("edge_routing") or plugin_manager.default_edge_routing()
         for key, item in self.routing_actions.items():
             item.setChecked(key == mode)
+
+    def insert_image(self, node: MindNode | None = None) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "提示", "请先打开一个思维导图文件。")
+            return
+        if not plugin_manager.image_enabled():
+            QMessageBox.information(self, "提示", "安装并启用图片插件后才能插入图片。")
+            return
+        node = node or self.selected_node()
+        if node is None:
+            QMessageBox.information(self, "提示", "请先选中一个主题。")
+            return
+        extensions = plugin_manager.image_extensions()
+        patterns = " ".join(f"*.{ext}" for ext in extensions)
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择图片", "",
+            f"图片文件 ({patterns});;所有文件 (*.*)",
+        )
+        if not path:
+            return
+        try:
+            image = images.read_image_file(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "图片无法读取", f"{type(exc).__name__}: {exc}")
+            return
+        from .image_gui import ImageDialog
+
+        max_width, max_height = plugin_manager.image_limits()
+        dialog = ImageDialog(
+            self, image,
+            "更换图片" if node.image else "插入图片",
+            max_width=max_width, max_height=max_height,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        snapshot = deepcopy(self.doc)
+        self._push_undo(snapshot)
+        node.image = dialog.values()
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self._refresh_selection_view()
+        self.statusBar().showMessage(f"已插入图片：{node.title or node.id}")
+
+    def remove_image(self, node: MindNode | None = None) -> None:
+        if self.doc is None:
+            return
+        node = node or self.selected_node()
+        if node is None or not node.image:
+            return
+        snapshot = deepcopy(self.doc)
+        self._push_undo(snapshot)
+        node.image = {}
+        self.modified = True
+        self.refresh_scene()
+        self.populate_tree()
+        self._refresh_selection_view()
+        self.statusBar().showMessage("已移除图片")
 
     def edit_shape(self) -> None:
         node = self.selected_node()
@@ -1664,6 +1821,15 @@ class MainWindow(QMainWindow):
             )
             menu.insertAction(self.reload_action, action)
             self._plugin_actions.append(action)
+        for plugin, command_id, command in plugin_manager.workflow_entries():
+            label = str(command.get("title") or command_id)
+            action = QAction(f"{plugin.name} · {label}", self)
+            action.triggered.connect(
+                lambda checked=False, item=plugin, cid=command_id:
+                self.open_workflow_command(item, cid)
+            )
+            menu.insertAction(self.reload_action, action)
+            self._plugin_actions.append(action)
         self.sync_editor_actions()
 
     def action_plugins(self) -> None:
@@ -1677,6 +1843,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"插件状态已更新：已加载 {len(plugin_manager.plugins)} 个插件"
             )
+
+    def open_workflow_command(self, plugin, command_id: str) -> None:
+        plugin_manager.open_workflow(plugin, command_id, self)
+        self.refresh_all_tabs()
 
     def open_plugin_workbench(self, plugin) -> None:
         """由动态菜单项调用，打开插件自己的工作台。"""
@@ -1697,8 +1867,8 @@ class MainWindow(QMainWindow):
 
     def action_about(self) -> None:
         QMessageBox.about(
-            self, "关于 MindMapStudio",
-            "MindMapStudio v" + __version__ + "\n\n"
+            self, "关于 AllTheMindMap",
+            "AllTheMindMap v" + __version__ + "\n\n"
             "支持读取: OPML, XMind, FreeMind(.mm), MindManager(.mmap/.xmmap/.mmat/.xmmat), "
             "MindMapper(.twdx), Markdown, SVG；安装进化树插件后支持 Newick(.nwk/.newick/.tre)\n"
             "支持导出: SVG/PNG/PDF, XMind, OPML, .mm, .mmap/.xmmap/.mmat/.xmmat, .twdx, Markdown\n\n"

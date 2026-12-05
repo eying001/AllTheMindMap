@@ -1,59 +1,65 @@
 {
+  "schema": 4,
   "api_version": 3,
-  "type": "theme",
   "name": "极光深色主题",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "深色背景、渐变根节点、分层配色与虚线连线；深度 2 的字色/圆角显式给出",
-  "priority": 50,
-  "background": "#0F172A",
-  "defs": "<defs><linearGradient id=\"mm-aurora-root\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#7C3AED\"/><stop offset=\"100%\" stop-color=\"#2563EB\"/></linearGradient></defs>",
-  "rules": [
-    {
-      "when": {
-        "depth": 0
+  "enabled": true,
+  "contributes": {
+    "themes": {
+      "priority": 50,
+      "background": "#0F172A",
+      "defs": "<defs><linearGradient id=\"mm-aurora-root\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"#7C3AED\"/><stop offset=\"100%\" stop-color=\"#2563EB\"/></linearGradient></defs>",
+      "rules": [
+        {
+          "when": {
+            "depth": 0
+          },
+          "style": {
+            "fill": "url(#mm-aurora-root)",
+            "border": "#C4B5FD",
+            "text_color": "#FFFFFF",
+            "font_family": "Microsoft YaHei, PingFang SC, Arial",
+            "shape": "ellipse",
+            "stroke_width": 3
+          }
+        },
+        {
+          "when": {
+            "min_depth": 1
+          },
+          "style": {
+            "fill": "#1E3A8A",
+            "border": "#60A5FA",
+            "text_color": "#F8FAFC",
+            "font_family": "Microsoft YaHei, PingFang SC, Arial",
+            "shape": "round",
+            "radius": 14,
+            "stroke_width": 2
+          }
+        },
+        {
+          "when": {
+            "min_depth": 2
+          },
+          "style": {
+            "fill": "#0F766E",
+            "border": "#5EEAD4",
+            "text_color": "#F8FAFC",
+            "font_family": "Microsoft YaHei, PingFang SC, Arial",
+            "shape": "round",
+            "radius": 10,
+            "stroke_width": 1.5
+          }
+        }
+      ],
+      "edge": {
+        "color": "#94A3B8",
+        "width": 1.8,
+        "dasharray": "4 3",
+        "opacity": 0.9
       },
-      "style": {
-        "fill": "url(#mm-aurora-root)",
-        "border": "#C4B5FD",
-        "text_color": "#FFFFFF",
-        "font_family": "Microsoft YaHei, PingFang SC, Arial",
-        "shape": "ellipse",
-        "stroke_width": 3
-      }
-    },
-    {
-      "when": {
-        "min_depth": 1
-      },
-      "style": {
-        "fill": "#1E3A8A",
-        "border": "#60A5FA",
-        "text_color": "#F8FAFC",
-        "font_family": "Microsoft YaHei, PingFang SC, Arial",
-        "shape": "round",
-        "radius": 14,
-        "stroke_width": 2
-      }
-    },
-    {
-      "when": {
-        "min_depth": 2
-      },
-      "style": {
-        "fill": "#0F766E",
-        "border": "#5EEAD4",
-        "text_color": "#F8FAFC",
-        "font_family": "Microsoft YaHei, PingFang SC, Arial",
-        "shape": "round",
-        "radius": 10,
-        "stroke_width": 1.5
-      }
+      "label": "极光主题"
     }
-  ],
-  "edge": {
-    "color": "#94A3B8",
-    "width": 1.8,
-    "dasharray": "4 3",
-    "opacity": 0.9
   }
 }

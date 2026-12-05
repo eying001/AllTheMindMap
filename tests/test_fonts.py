@@ -11,9 +11,9 @@ sys.path.insert(0, str(ROOT))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
-from mindmap_studio import fonts  # noqa: E402
-from mindmap_studio.model import MapDocument, MindNode  # noqa: E402
-from mindmap_studio.svg_render import render_svg  # noqa: E402
+from allthemindmap import fonts  # noqa: E402
+from allthemindmap.model import MapDocument, MindNode  # noqa: E402
+from allthemindmap.svg_render import render_svg  # noqa: E402
 
 
 class FontTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class FontTests(unittest.TestCase):
     def test_font_family_roundtrips_in_svg(self) -> None:
         import tempfile
 
-        from mindmap_studio.registry import read_document
+        from allthemindmap.registry import read_document
 
         doc = MapDocument(root=MindNode(title="字体"))
         doc.meta["font_family"] = "Arial"

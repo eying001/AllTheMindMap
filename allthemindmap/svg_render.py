@@ -7,13 +7,13 @@ import json
 import os
 from xml.sax.saxutils import quoteattr
 
-from . import fonts, shapes
+from . import fonts, images, shapes
 from .layout import LayoutResult, LaidNode, finalize, layout
 from .model import MapDocument, MindNode
 from .plugins import plugin_manager
 from .plugins.api import EdgeStyle, NodeStyle
 
-META_ID = "mindmap-studio-data"
+META_ID = "allthemindmap-data"
 DEFAULT_FONT = fonts.css_family()
 
 
@@ -65,6 +65,7 @@ def doc_to_json(doc: MapDocument) -> str:
             "annotations": node.annotations,
             "offset_x": node.offset_x, "offset_y": node.offset_y,
             "shape": node.shape, "shape_params": node.shape_params,
+            "image": node.image,
             "children": [pack(c) for c in node.children],
         }
     return json.dumps({"title": doc.title, "root": pack(doc.root),
@@ -86,6 +87,7 @@ def json_to_doc(payload: str) -> MapDocument:
             offset_x=item.get("offset_x"), offset_y=item.get("offset_y"),
             shape=item.get("shape", ""),
             shape_params=dict(item.get("shape_params") or {}),
+            image=dict(item.get("image") or {}),
             children=[unpack(c) for c in item.get("children", [])],
         )
 
@@ -204,6 +206,20 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         )
         if style.extra_svg:
             parts.append(style.extra_svg)
+        if item.image_w and item.image_h and item.node.image:
+            try:
+                uri = images.data_uri(item.node.image)
+            except Exception:
+                uri = ""
+            if uri:
+                image_x = item.x - item.image_w / 2
+                image_y = (item.y - (item.text_h + item.image_h + 9) / 2
+                           + item.text_h + 9)
+                parts.append(
+                    f'<image class="mm-image" x="{image_x:.1f}" y="{image_y:.1f}" '
+                    f'width="{item.image_w:.1f}" height="{item.image_h:.1f}" '
+                    f'preserveAspectRatio="xMidYMid meet" href={quoteattr(uri)}/>'
+                )
         node_size = getattr(item.node, "font_size", None)
         font_size = (int(node_size) if node_size and node_size > 0
                      else style.font_size if style.font_size is not None
@@ -223,7 +239,8 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         )
         line_h = font_size + 5
         total_h = len(item.lines) * line_h
-        start_y = item.y - total_h / 2 + line_h / 2
+        content_h = total_h + (item.image_h + 9 if item.image_h else 0)
+        start_y = item.y - content_h / 2 + line_h / 2
         # QtSvg 对 tspan 支持不完整：每行使用独立 text 元素，保证预览和 PNG 导出一致
         for i, line in enumerate(item.lines):
             parts.append(
@@ -269,6 +286,46 @@ def export_pdf(svg: str, path: str, settings: dict | None = None) -> None:
     painter = QPainter(writer)
     renderer.render(painter, QRectF(0, 0, writer.width(), writer.height()))
     painter.end()
+
+
+def export_raster(doc: MapDocument, path: str, fmt: str = "png",
+                  scale: float = 2.0) -> None:
+    """把导图渲染为 PNG/JPEG 位图；图片节点会一并绘制。"""
+    from PySide6.QtCore import QByteArray, QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtSvg import QSvgRenderer
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication([])
+    fonts.ensure_bundled_font()
+    svg, result = render_svg(doc)
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    if not renderer.isValid():
+        raise ValueError("SVG 内容无效，无法导出位图")
+    factor = max(1.0, min(8.0, float(scale or 1.0)))
+    width = max(1, int(round(result.width * factor)))
+    height = max(1, int(round(result.height * factor)))
+    image = QImage(width, height, QImage.Format.Format_ARGB32)
+    image.fill(QColor("#ffffff"))
+    painter = QPainter(image)
+    renderer.render(painter, QRectF(0, 0, width, height))
+    painter.end()
+    kind = str(fmt or "png").lower()
+    if kind in ("jpg", "jpeg"):
+        # JPEG 不支持透明通道，先把画布压到白底
+        rgb = QImage(width, height, QImage.Format.Format_RGB32)
+        rgb.fill(QColor("#ffffff"))
+        p = QPainter(rgb)
+        p.drawImage(0, 0, image)
+        p.end()
+        if not rgb.save(str(path), "JPEG", 95):
+            raise ValueError("JPEG 写入失败")
+        return
+    if not image.save(str(path), "PNG"):
+        raise ValueError("PNG 写入失败")
 
 
 def _first_shape(group) -> object | None:

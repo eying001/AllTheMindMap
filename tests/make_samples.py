@@ -8,8 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mindmap_studio.model import MindNode, MapDocument  # noqa: E402
-from mindmap_studio.registry import WRITABLE, write_document  # noqa: E402
+from allthemindmap.model import MindNode, MapDocument  # noqa: E402
+from allthemindmap.registry import WRITABLE, write_document  # noqa: E402
 
 # GitHub Actions 的 Windows 控制台可能不是 UTF-8，避免打印中文时 UnicodeEncodeError
 if hasattr(sys.stdout, "reconfigure"):
@@ -37,6 +37,9 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     doc = sample_doc()
     for fmt in WRITABLE:
+        # 位图导出是导图输出，不是可供读取的思维导图样例
+        if fmt in ("png", "jpg", "jpeg"):
+            continue
         write_document(doc, str(OUT / f"sample.{fmt}"), fmt)
 
     # 旧版 XMind（content.xml）样例

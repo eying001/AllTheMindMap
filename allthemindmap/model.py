@@ -32,6 +32,8 @@ class MindNode:
     #: 显式节点形状与参数，覆盖主题插件；见 shapes.py
     shape: str = ""
     shape_params: dict = field(default_factory=dict)
+    #: 节点图片（内嵌 base64）；见 images.py
+    image: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # 很多格式（如 OPML）没有节点 id，必须补全，否则布局与 SVG 会互相覆盖

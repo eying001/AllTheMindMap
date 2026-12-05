@@ -17,9 +17,9 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from mindmap_studio.gui import MainWindow, PluginDialog  # noqa: E402
-from mindmap_studio.plugins import phylo_gui  # noqa: E402
-from mindmap_studio.plugins import plugin_manager  # noqa: E402
+from allthemindmap.gui import MainWindow, PluginDialog  # noqa: E402
+from allthemindmap.plugins import phylo_gui  # noqa: E402
+from allthemindmap.plugins import plugin_manager  # noqa: E402
 
 PHYLO_DIR = ROOT / "examples" / "phylo"
 
@@ -30,7 +30,7 @@ class PluginMenuTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:
-        settings = QSettings("MindMapStudio", "MindMapStudio")
+        settings = QSettings("AllTheMindMap", "AllTheMindMap")
         settings.setValue("plugins/disabled", [])
         settings.sync()
         self._empty = Path(tempfile.mkdtemp(prefix="mm-plugin-menu-empty-"))
@@ -38,7 +38,7 @@ class PluginMenuTests(unittest.TestCase):
     def tearDown(self) -> None:
         with patch.object(plugin_manager, "plugin_dirs", return_value=[self._empty]):
             plugin_manager.load_all(force=True)
-        settings = QSettings("MindMapStudio", "MindMapStudio")
+        settings = QSettings("AllTheMindMap", "AllTheMindMap")
         settings.setValue("plugins/disabled", [])
         settings.sync()
 

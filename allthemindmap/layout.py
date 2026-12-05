@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import shapes
+from . import images, shapes
 from .model import MindNode
 from .plugins.api import EdgeStyle, NodeStyle
 
@@ -66,6 +66,10 @@ class LaidNode:
     lines: list[str] = field(default_factory=list)
     font_size: int = 13
     subtree_h: float = 0.0
+    #: 节点图片显示尺寸（不含文字区域）
+    image_w: float = 0.0
+    image_h: float = 0.0
+    text_h: float = 0.0
     #: 自动布局位置（不含手动偏移），供 finalize 反复计算
     base_x: float = 0.0
     base_y: float = 0.0
@@ -133,10 +137,20 @@ def layout(root: MindNode, gap_x: float = 66.0, gap_y: float = 20.0,
         lines = wrap_text(node.title, max_units=19 if depth == 0 else 16)
         max_units = max(char_units(line) for line in lines)
         w = max([60.0, max_units * size + 26.0, 150.0 if depth == 0 else 0.0])
-        h = max(30.0, len(lines) * (size + 5) + 14.0)
+        text_h = len(lines) * (size + 5)
+        h = max(30.0, text_h + 14.0)
+        image_w, image_h = images.display_size(getattr(node, "image", None))
+        if image_w and image_h:
+            w = max(w, image_w + 22.0)
+            h = max(h, text_h + image_h + 18.0)
         w, h = shapes.node_box(node, None, w, h)
+        if image_w and image_h:
+            # 显式宽高不能小于图片，否则图片会溢出节点边框
+            w = max(w, image_w + 22.0)
+            h = max(h, text_h + image_h + 18.0)
         laid = LaidNode(node=node, depth=depth, side=0, w=w, h=h,
-                        lines=lines, font_size=size)
+                        lines=lines, font_size=size,
+                        image_w=image_w, image_h=image_h, text_h=text_h)
         node_map[node.id] = laid
         child_items = [measure(c, depth + 1) for c in node.children]
         total = sum(c.subtree_h for c in child_items) + gap_y * max(0, len(child_items) - 1)
