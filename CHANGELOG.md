@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.3.3
+
+- 修复 OPML 的“打开方式”仍显示旧 MindMapStudio 名称的问题。
+- 清理旧版 MindMapStudio 的 Applications 注册与打开方式缓存。
+- 注册 AllTheMindMap 为 OPML 的打开方式候选。
+- 安装包仍只内置 node_editor.json 与 image_support.json。
+
 ## 0.3.2
 
 - 首选项补充常规、外观、导出三组实用设置。
