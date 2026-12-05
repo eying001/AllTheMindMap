@@ -429,6 +429,28 @@ class PluginManager:
     def ai_enabled(self) -> bool:
         return bool(self.active_ai())
 
+    def ai_config(self) -> dict:
+        """汇总当前 AI 插件/工作流的 API 预设与提示词，供首选项使用。"""
+        merged: dict = {"vision_providers": [], "text_defaults": {}, "prompts": {}}
+        for plugin in self.active_workflows():
+            ai = (plugin.contributions or {}).get("ai")
+            if not isinstance(ai, dict):
+                continue
+            if ai.get("vision_providers"):
+                merged["vision_providers"] = list(ai["vision_providers"])
+            if ai.get("text_defaults"):
+                merged["text_defaults"] = dict(ai["text_defaults"])
+            if ai.get("prompts"):
+                merged["prompts"] = dict(ai["prompts"])
+        for plugin in self.active_ai():
+            if plugin.vision_providers and not merged["vision_providers"]:
+                merged["vision_providers"] = [dict(item) for item in plugin.vision_providers]
+            if plugin.text_defaults and not merged["text_defaults"]:
+                merged["text_defaults"] = dict(plugin.text_defaults)
+            if plugin.prompts and not merged["prompts"]:
+                merged["prompts"] = dict(plugin.prompts)
+        return merged
+
     def default_edge_routing(self) -> str:
         routing = "bezier"
         for plugin in self.active_editors():

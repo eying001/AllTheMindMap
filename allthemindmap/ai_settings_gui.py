@@ -1,7 +1,7 @@
-"""AI 设置对话框：供通用 schema 4 工作流复用。"""
+"""AI API 设置页与独立设置对话框。"""
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -10,27 +10,20 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 
-class AISettingsDialog(QDialog):
-    """编辑视觉/文字 API 配置，保存到本机 QSettings。"""
+class AISettingsPage(QWidget):
+    """可嵌入首选项的 AI API 设置页；``save()`` 写入 QSettings。"""
 
-    def __init__(self, owner, ai_config: dict, parent=None) -> None:
-        super().__init__(parent or owner)
+    def __init__(self, ai_config: dict, parent=None) -> None:
+        super().__init__(parent)
         self.ai_config = ai_config or {}
         self.settings = QSettings("AllTheMindMap", "AI")
-        self.setWindowTitle("AI API 设置")
-        self.setMinimumWidth(620)
-
         layout = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        form_layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         vision = QGroupBox("视觉模型 API（图片理解）")
         vision_form = QFormLayout(vision)
@@ -49,7 +42,7 @@ class AISettingsDialog(QDialog):
         vision_form.addRow("API URL", self.vision_url)
         vision_form.addRow("模型 ID", self.vision_model)
         vision_form.addRow("API Key", self.vision_key)
-        form_layout.addWidget(vision)
+        layout.addWidget(vision)
 
         text = QGroupBox("文字模型 API（完全自定义）")
         text_form = QFormLayout(text)
@@ -61,7 +54,7 @@ class AISettingsDialog(QDialog):
         text_form.addRow("API URL", self.text_url)
         text_form.addRow("模型 ID", self.text_model)
         text_form.addRow("API Key", self.text_key)
-        form_layout.addWidget(text)
+        layout.addWidget(text)
 
         hint = QLabel(
             "Key 只保存在本机 QSettings。视觉预设默认使用支持图片输入的多模态模型，"
@@ -69,17 +62,8 @@ class AISettingsDialog(QDialog):
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#68758A;")
-        form_layout.addWidget(hint)
-        form_layout.addStretch(1)
-        scroll.setWidget(content)
-        layout.addWidget(scroll, 1)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        layout.addWidget(hint)
+        layout.addStretch(1)
 
         self.vision_provider.currentIndexChanged.connect(self._provider_changed)
         saved_id = str(self.settings.value("vision/provider", ""))
@@ -89,7 +73,8 @@ class AISettingsDialog(QDialog):
             if isinstance(provider, dict) and str(provider.get("id")) == saved_id:
                 start = index
                 break
-        self.vision_provider.setCurrentIndex(start)
+        if self.vision_provider.count():
+            self.vision_provider.setCurrentIndex(start)
         provider = self._provider()
         self.vision_url.setText(str(self.settings.value("vision/url", provider.get("url", ""))))
         self.vision_model.setText(str(self.settings.value("vision/model", provider.get("model", ""))))
@@ -104,7 +89,7 @@ class AISettingsDialog(QDialog):
         self.vision_url.setText(str(provider.get("url") or ""))
         self.vision_model.setText(str(provider.get("model") or ""))
 
-    def _save(self) -> None:
+    def save(self) -> None:
         self.settings.setValue("vision/provider", str(self._provider().get("id", "")))
         self.settings.setValue("vision/url", self.vision_url.text().strip())
         self.settings.setValue("vision/model", self.vision_model.text().strip())
@@ -113,4 +98,31 @@ class AISettingsDialog(QDialog):
         self.settings.setValue("text/model", self.text_model.text().strip())
         self.settings.setValue("text/key", self.text_key.text().strip())
         self.settings.sync()
+
+
+class AISettingsDialog(QDialog):
+    """独立设置对话框，供工作流执行器使用。"""
+
+    def __init__(self, owner, ai_config: dict, parent=None) -> None:
+        super().__init__(parent or owner)
+        self.setWindowTitle("AI API 设置")
+        self.setMinimumSize(620, 540)
+        layout = QVBoxLayout(self)
+        self.page = AISettingsPage(ai_config, self)
+        layout.addWidget(self.page, 1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def __getattr__(self, name: str):
+        page = self.__dict__.get("page")
+        if page is not None and hasattr(page, name):
+            return getattr(page, name)
+        raise AttributeError(name)
+
+    def _save(self) -> None:
+        self.page.save()
         self.accept()

@@ -857,7 +857,8 @@ class MainWindow(QMainWindow):
         menu.addAction("导出 JPG 图片…", self.action_export_jpg)
         menu.addSeparator()
         menu.addAction("退出", self.close)
-        edit_menu = self.menuBar().addMenu("编辑")
+        self.edit_menu = self.menuBar().addMenu("编辑")
+        edit_menu = self.edit_menu
         edit_menu.addAction("撤销", self.undo)
         edit_menu.addAction("重做", self.redo)
         edit_menu.addSeparator()
@@ -890,6 +891,8 @@ class MainWindow(QMainWindow):
             self.routing_group.addAction(act)
             self.routing_menu.addAction(act)
             self.routing_actions[mode] = act
+        edit_menu.addSeparator()
+        self.preferences_action = edit_menu.addAction("首选项…", self.open_preferences)
         self.plugin_menu = self.menuBar().addMenu("插件")
         self.plugin_menu.addAction("插件管理…", self.action_plugins)
         self.reload_action = self.plugin_menu.addAction("重新加载插件", self.reload_plugins)
@@ -1805,8 +1808,8 @@ class MainWindow(QMainWindow):
             self.format_combo.setCurrentText(current)
 
     def sync_plugin_actions(self) -> None:
-        """按当前已启用的插件动态增删菜单入口，无插件时不显示任何插件功能项。"""
-        menu = getattr(self, "plugin_menu", None)
+        """插件新增的功能放入「编辑」菜单，插件菜单只保留管理入口。"""
+        menu = getattr(self, "edit_menu", None)
         if menu is None:
             return
         for action in getattr(self, "_plugin_actions", []):
@@ -1819,7 +1822,7 @@ class MainWindow(QMainWindow):
             action.triggered.connect(
                 lambda checked=False, item=plugin: self.open_plugin_workbench(item)
             )
-            menu.insertAction(self.reload_action, action)
+            menu.insertAction(self.preferences_action, action)
             self._plugin_actions.append(action)
         for plugin, command_id, command in plugin_manager.workflow_entries():
             label = str(command.get("title") or command_id)
@@ -1828,9 +1831,14 @@ class MainWindow(QMainWindow):
                 lambda checked=False, item=plugin, cid=command_id:
                 self.open_workflow_command(item, cid)
             )
-            menu.insertAction(self.reload_action, action)
+            menu.insertAction(self.preferences_action, action)
             self._plugin_actions.append(action)
         self.sync_editor_actions()
+
+    def open_preferences(self, initial_page: str = "general") -> None:
+        from .preferences_gui import PreferencesDialog
+
+        PreferencesDialog(self, initial_page=initial_page).exec()
 
     def action_plugins(self) -> None:
         dialog = PluginDialog(self)

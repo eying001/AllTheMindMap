@@ -43,17 +43,18 @@ class PluginMenuTests(unittest.TestCase):
         settings.sync()
 
     def _menu_texts(self, window: MainWindow) -> list[str]:
-        return [action.text() for action in window.plugin_menu.actions()]
+        return [action.text() for action in window.edit_menu.actions()]
 
     def test_no_plugin_hides_phylo_entry(self) -> None:
         with patch.object(plugin_manager, "plugin_dirs", return_value=[self._empty]):
             plugin_manager.load_all(force=True)
             window = MainWindow()
             texts = self._menu_texts(window)
+            plugin_texts = [action.text() for action in window.plugin_menu.actions()]
             self.assertEqual(plugin_manager.active_phylo(), [])
             self.assertFalse(any("进化树工作台" in text for text in texts))
-            self.assertTrue(any("插件管理" in text for text in texts))
-            self.assertTrue(any("重新加载插件" in text for text in texts))
+            self.assertTrue(any("插件管理" in text for text in plugin_texts))
+            self.assertTrue(any("重新加载插件" in text for text in plugin_texts))
             window.close()
 
     def test_loaded_plugin_adds_and_disabling_removes_entry(self) -> None:
@@ -96,7 +97,7 @@ class PluginMenuTests(unittest.TestCase):
             window = MainWindow()
             plugin = plugin_manager.active_phylo()[0]
             entry = next(
-                action for action in window.plugin_menu.actions()
+                action for action in window.edit_menu.actions()
                 if action.text() == f"{plugin.name} · 进化树工作台…"
             )
             with patch.object(phylo_gui.PhyloDialog, "exec", return_value=0) as executed:

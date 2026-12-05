@@ -6,6 +6,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from unittest.mock import patch
+
 from allthemindmap.plugins.manager import PluginManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +40,21 @@ class WorkflowPluginTests(unittest.TestCase):
         self.assertTrue(self.manager.themes)
         # iTOL 只在 zip 中，不在自动加载目录；单独验证其 v4 清单即可
         self.assertTrue(self.manager.active_workflows())
+
+    def test_ai_workflow_asks_for_api_before_file_picker(self) -> None:
+        from allthemindmap.workflow_gui import WorkflowRunner
+
+        plugin = next(p for p in self.manager.active_workflows()
+                      if p.name.startswith("AI 思维导图助手"))
+        with patch.object(WorkflowRunner, "_load_ai",
+                          return_value=({}, "", "", "", "")), \
+             patch("allthemindmap.preferences_gui.PreferencesDialog.exec",
+                   return_value=0), \
+             patch("allthemindmap.workflow_gui.QFileDialog.getOpenFileNames") as picker:
+            runner = WorkflowRunner(None, plugin, "image_to_map")
+        picker.assert_not_called()
+        self.assertIn("未配置", runner.status.text())
+        runner.close()
 
     def test_ai_workflow_commands(self) -> None:
         entries = self.manager.workflow_entries()

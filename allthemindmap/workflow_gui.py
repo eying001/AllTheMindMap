@@ -89,9 +89,35 @@ class WorkflowRunner(QDialog):
         self.status.setStyleSheet("color:#68758A;")
         layout.addWidget(self.status)
 
-        self._choose_input()
+        self._ensure_api_and_input()
 
     # ------------------------------------------------------------------
+    def _required_modes(self) -> tuple[bool, bool]:
+        steps = [s for s in (self.command.get("steps") or []) if isinstance(s, dict)]
+        needs_vision = any(str(s.get("call")).lower() == "ai.vision" for s in steps)
+        needs_text = any(str(s.get("call")).lower() == "ai.chat" for s in steps)
+        return needs_vision, needs_text
+
+    def _api_ready(self) -> bool:
+        needs_vision, needs_text = self._required_modes()
+        provider, vision_key, text_url, text_model, text_key = self._load_ai()
+        if needs_vision and not (provider.get("url") and provider.get("model") and vision_key):
+            return False
+        if needs_text and not (text_url and text_model and text_key):
+            return False
+        return True
+
+    def _ensure_api_and_input(self) -> None:
+        if not self._api_ready():
+            from .preferences_gui import PreferencesDialog
+
+            PreferencesDialog(self, initial_page="ai").exec()
+        if not self._api_ready():
+            self.status.setText("未配置 AI API Key，已停止打开文件。")
+            self.reject()
+            return
+        self._choose_input()
+
     def _choose_input(self) -> None:
         if self.input_type == "images":
             paths, _ = QFileDialog.getOpenFileNames(

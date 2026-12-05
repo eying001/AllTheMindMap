@@ -1,5 +1,40 @@
 # 更新记录
 
+## 0.3.1
+
+- 「编辑」菜单新增「首选项…」。
+- 首选项新增 AI API 页面：视觉模型预设、API URL、模型 ID、Key；文字模型 URL、模型 ID、Key。
+- 插件新增的功能从「插件」菜单移到「编辑」菜单。
+- AI 工作流命令点击时先检查对应 API Key：为空先打开首选项 AI 页，配置后才选择文件。
+
+## 0.3.0
+
+- 应用与项目更名为 AllTheMindMap。
+- Python 包、命令行入口、GUI/CLI 可执行文件、安装目录与卸载项同步更名。
+- 插件环境变量改为 ALLTHEMINDMAP_PLUGINS，旧 MINDMAP_STUDIO_PLUGINS 继续兼容。
+- 安装包仍只内置 node_editor.json 与 image_support.json。
+
+## 0.2.2
+
+- 插件管理新增“打开插件文件夹”。
+- 插件管理新增“卸载选中插件”：删除主插件目录中的插件文件，并立即移除其格式/主题/工作流能力。
+- 示例或外部目录插件不允许由插件管理删除，避免误删源码。
+- 安装包仍只内置 node_editor.json 与 image_support.json。
+
+## 0.2.1
+
+- 安装包只内置修改后的 node_editor.json 与 image_support.json 两个插件。
+- 移除安装包内 AI、CSV、极光主题等示例插件（源码 examples 仍保留新版）。
+- 旧版插件文件不再打包。
+
+## 0.2.0
+
+- 插件系统升级到 schema 4：一个 JSON 可贡献格式、主题、节点编辑、图片、进化树等能力，不再需要新增顶层 type。
+- 新增通用工作流命令：fs.collect、ai.vision、ai.chat、http.request、template.render、doc.from_tree。
+- examples/plugins 全部迁移到 schema 4：AI、CSV、图片、节点编辑、极光主题；iTOL 示例压缩包同步迁移。
+- AI 插件改为纯声明式工作流，四个菜单命令由 JSON 定义。
+- 旧版 type 插件继续兼容。
+
 ## 0.1.3
 
 - 新增 AI 思维导图助手插件：视觉模型与文字模型双 API 配置。
