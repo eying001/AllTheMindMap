@@ -22,13 +22,20 @@ class PluginUninstallTests(unittest.TestCase):
         manager = PluginManager()
         plugin_dir = app_dir() / "plugins"
         plugin_dir.mkdir(parents=True, exist_ok=True)
-        path = plugin_dir / "test_uninstall_editor.json"
-        path.write_text(json.dumps({
-            "schema": 4,
-            "name": "测试卸载编辑器",
-            "version": "1.0.0",
-            "contributes": {"editor": {"node_drag": True}},
-        }, ensure_ascii=False), encoding="utf-8")
+        import zipfile
+
+        path = plugin_dir / "test_uninstall_editor.atmmp"
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "schema": 1, "format": "atmmp", "id": "test.uninstall",
+                "name": "测试卸载编辑器", "version": "1.0.0",
+                "description": "test", "api": 2, "main": "main.js",
+            }, ensure_ascii=False))
+            zf.writestr("main.js", (
+                "function activate(api) {\n"
+                "  api.contribute({editor: {node_drag: true}});\n"
+                "}\nfunction deactivate() {}\n"
+            ))
         try:
             manager.load_file(path)
             self.assertTrue(manager.editor_shape_editing())

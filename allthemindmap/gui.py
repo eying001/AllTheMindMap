@@ -20,10 +20,10 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, editing, fonts, images
+from .i18n import translation_manager
 from .layout import LayoutResult
 from .model import MapDocument, MindNode
 from .plugins import plugin_manager
-from .plugins.json_plugins import load_json_plugin
 from .registry import WRITABLE, file_filter, read_document, write_document
 from .svg_render import render_svg
 
@@ -155,7 +155,7 @@ class MindMapView(QGraphicsView):
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 path = url.toLocalFile()
-                if path.lower().endswith(".json"):
+                if path.lower().endswith(".atmmp"):
                     self.owner.install_plugin_file(path)
                 else:
                     self.owner.open_file(path)
@@ -167,7 +167,7 @@ class PluginDropArea(QLabel):
     """插件窗口中的拖放安装区域。"""
 
     def __init__(self, dialog: "PluginDialog") -> None:
-        super().__init__("把 .json 插件文件拖到这里安装，或点击下方“安装插件…”")
+        super().__init__("把 .atmmp 插件包拖到这里安装，或点击下方“安装插件…”")
         self.dialog = dialog
         self.setAcceptDrops(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -179,7 +179,7 @@ class PluginDropArea(QLabel):
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls() and any(
-            url.toLocalFile().lower().endswith(".json")
+            url.toLocalFile().lower().endswith(".atmmp")
             for url in event.mimeData().urls() if url.isLocalFile()
         ):
             event.acceptProposedAction()
@@ -189,7 +189,7 @@ class PluginDropArea(QLabel):
 
     def dropEvent(self, event) -> None:
         for url in event.mimeData().urls():
-            if url.isLocalFile() and url.toLocalFile().lower().endswith(".json"):
+            if url.isLocalFile() and url.toLocalFile().lower().endswith(".atmmp"):
                 self.dialog.install_plugin(url.toLocalFile())
                 break
         event.acceptProposedAction()
@@ -358,16 +358,21 @@ class PluginDialog(QDialog):
 
     def choose_plugin(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "选择插件 JSON", "", "插件 JSON (*.json);;所有文件 (*.*)"
+            self,
+            "选择插件",
+            "",
+            "AllTheMindMap 插件 (*.atmmp);;所有文件 (*.*)",
         )
         if path:
             self.install_plugin(path)
 
     def install_plugin(self, path: str) -> None:
-        """校验、安装并立即加载一个 JSON 插件。"""
+        """校验、安装并立即加载一个 .atmmp 插件包。"""
         try:
-            plugin = load_json_plugin(path)
-            target = plugin_manager.target_path(plugin.name)
+            from .plugins.js_plugins import load_atmmp_plugin
+
+            plugin = load_atmmp_plugin(path, plugin_manager)
+            target = plugin_manager.target_path(plugin.name, ".atmmp")
             overwrite = False
             if target.exists():
                 answer = QMessageBox.question(
@@ -465,9 +470,17 @@ class MainWindow(QMainWindow):
         self._updating_tree = False
         self._suppress_undo = False
         apply_disabled_plugins()
+        if getattr(plugin_manager, "js_deferred", False):
+            plugin_manager.load_all(force=True)
+            apply_disabled_plugins()
         self._build_ui()
         self.setAcceptDrops(True)
         self.statusBar().showMessage("欢迎使用！可打开文件，或将思维导图文件拖入窗口。")
+        translation_manager.apply_locale(translation_manager.resolve_locale())
+        translation_manager.retranslate_widget(self)
+        app = QApplication.instance()
+        if app is not None:
+            translation_manager.install_event_filter(app)
 
     # ------------------------------ 当前选项卡状态 ------------------------------
     def _current_tab(self) -> "DocumentTab | None":
@@ -852,7 +865,7 @@ class MainWindow(QMainWindow):
 
         help_bar = QToolBar("说明")
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, help_bar)
-        hint = QLabel("  拖入文件快速导入 · 滚轮缩放 · 拖拽平移 · 双击节点重命名 · Tab添加子节点/Enter同级/Delete删除 · Ctrl+S保存回原格式 · 插件JSON拖到插件窗口安装")
+        hint = QLabel("  拖入文件快速导入 · 滚轮缩放 · 拖拽平移 · 双击节点重命名 · Tab添加子节点/Enter同级/Delete删除 · Ctrl+S保存回原格式 · .atmmp 插件拖到插件窗口安装")
         help_bar.addWidget(hint)
 
         menu = self.menuBar().addMenu("文件")
@@ -933,12 +946,12 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
-        """拖入导图文件立即打开；拖入插件 JSON 则打开插件窗口并安装。"""
+        """拖入导图文件立即打开；拖入 .atmmp 插件包则打开插件窗口并安装。"""
         for url in event.mimeData().urls():
             if not url.isLocalFile():
                 continue
             path = url.toLocalFile()
-            if path.lower().endswith(".json"):
+            if path.lower().endswith(".atmmp"):
                 self.install_plugin_file(path)
             else:
                 self.open_file(path)
@@ -1856,12 +1869,15 @@ class MainWindow(QMainWindow):
             )
             menu.insertAction(self.preferences_action, action)
             self._plugin_actions.append(action)
+        translation_manager.retranslate_widget(self)
         self.sync_editor_actions()
 
     def open_preferences(self, initial_page: str = "general") -> None:
         from .preferences_gui import PreferencesDialog
 
         PreferencesDialog(self, initial_page=initial_page).exec()
+        translation_manager.apply_locale(translation_manager.resolve_locale())
+        translation_manager.retranslate_widget(self)
 
     def action_plugins(self) -> None:
         dialog = PluginDialog(self)
@@ -1907,8 +1923,8 @@ class MainWindow(QMainWindow):
             "Ctrl+S 保存回原格式；SVG 矢量预览可无级缩放。\n"
             "说明: 旧版二进制 .mmap 无公开格式，仅能尽力恢复其中文本；"
             "现代 ZIP+Document.xml 版本可完整读取主题树。\n"
-            f"已加载 JSON 插件: {len(plugin_manager.plugins)} 个；"
-            "可把插件 JSON 拖到“插件 → 插件管理…”窗口安装。\n"
+            f"已加载插件: {len(plugin_manager.plugins)} 个；"
+            "可把 .atmmp 插件包拖到“插件 → 插件管理…”窗口安装。\n"
             "命令行: python main.py -i 输入.xmind -t svg,md",
         )
 

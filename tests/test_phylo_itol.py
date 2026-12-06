@@ -11,6 +11,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
 from allthemindmap import registry, svg_render  # noqa: E402
 from allthemindmap.plugins import PluginManager  # noqa: E402
 from allthemindmap.plugins.api import API_VERSION  # noqa: E402
@@ -24,6 +26,10 @@ TREE = PLUGIN_DIR / "example_tree.nwk"
 
 
 class ItolPluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self) -> None:
         self.manager = PluginManager()
         self.manager.load_directory(PLUGIN_DIR)
@@ -47,7 +53,7 @@ class ItolPluginTests(unittest.TestCase):
         self.assertEqual(API_VERSION, 3)
         self.assertEqual(self.manager.phylo_config().get("engine"), "itol")
         snapshot = self.manager.snapshot()[0]
-        self.assertEqual(snapshot["kind"], "工作流")
+        self.assertIn(snapshot["kind"], {"工作流", "JS 沙箱"})
 
     def test_dataset_file_parses_all_types(self) -> None:
         text = (PLUGIN_DIR / "example_tree.annotations.txt").read_text(encoding="utf-8-sig")

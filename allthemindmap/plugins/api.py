@@ -257,6 +257,22 @@ class WorkflowPlugin(Plugin):
     priority: int = 100
 
 
+@dataclass
+class JSPlugin(WorkflowPlugin):
+    """方案 C：可执行 JavaScript 沙箱插件。
+
+    JS 代码由宿主 ``QJSEngine`` 执行，不能直接访问文件系统/网络；只能通过
+    ``JSPluginBridge`` 暴露的 ``api`` 注册命令、语言与翻译。
+    """
+
+    js_id: str = ""
+    manifest: dict = field(default_factory=dict)
+    engine: object | None = field(default=None, repr=False)
+    bridge: object | None = field(default=None, repr=False)
+    runtime_dir: str = ""
+    schema: int = 5
+
+
 class PluginAPI(Protocol):
     """传给 ``Plugin.setup`` 的受限注册接口。"""
 

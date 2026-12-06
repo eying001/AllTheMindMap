@@ -362,6 +362,50 @@ def _distances(root: MindNode, cfg: dict) -> tuple[dict[str, float], float]:
     return distances, max(distances.values(), default=0.0)
 
 
+def _node_marker(item: LaidNode, radius: float, default_fill: str,
+                 default_stroke: str) -> str:
+    """按节点自身 NodeStyle 绘制可见 marker（iTOL 默认只画内部圆点）。"""
+    style = item.style or NodeStyle()
+    fill = str(style.fill or default_fill)
+    stroke = str(style.border or default_stroke)
+    shape = str(style.shape or "dot").lower()
+    x, y = item.x, item.y
+    if shape in ("rect", "round", "square"):
+        size = radius * 2.2
+        rx = radius * (0.9 if shape == "round" else 0.2)
+        parts = [f'<rect x="{x - size / 2:.1f}" y="{y - size / 2:.1f}" '
+                 f'width="{size:.1f}" height="{size:.1f}" rx="{rx:.1f}" '
+                 f'fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>']
+    elif shape in ("diamond", "rhombus"):
+        points = f"{x:.1f},{y - radius * 1.5:.1f} {x + radius * 1.5:.1f},{y:.1f} " \
+                 f"{x:.1f},{y + radius * 1.5:.1f} {x - radius * 1.5:.1f},{y:.1f}"
+        parts = [f'<polygon points="{points}" fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>']
+    elif shape in ("hexagon", "star"):
+        sides = 6 if shape == "hexagon" else 10
+        points = []
+        for index in range(sides):
+            angle = math.pi * 2 * index / sides - math.pi / 2
+            rr = radius * (1.5 if shape == "hexagon" else (1.6 if index % 2 else 0.75))
+            points.append(f"{x + math.cos(angle) * rr:.1f},{y + math.sin(angle) * rr:.1f}")
+        parts = [f'<polygon points="{" ".join(points)}" fill="{fill}" '
+                 f'stroke="{stroke}" stroke-width="1.2"/>']
+    else:
+        parts = [f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" '
+                 f'fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>']
+    symbol = str(style.symbol or (item.node.annotations or {}).get("symbol", ""))
+    if symbol:
+        parts.append(f'<text x="{x + radius + 3:.1f}" y="{y - radius - 2:.1f}" '
+                     f'font-size="12" font-family={_ACTIVE_FONT!r} fill="{fill}">'
+                     f'{_escape(symbol)}</text>')
+    return "".join(parts)
+
+
+def _has_visible_style(item: LaidNode) -> bool:
+    style = item.style or NodeStyle()
+    return bool(style.fill or style.border or style.shape or style.symbol
+                or style.heatmap is not None or style.stripe)
+
+
 def _base_node(node: MindNode, depth: int, style: NodeStyle) -> LaidNode:
     return LaidNode(node=node, depth=depth, side=1, w=6.0, h=6.0,
                     lines=[node.title], font_size=13, style=style, meta={})
@@ -794,19 +838,16 @@ def _render_rect(doc: MapDocument, result: LayoutResult, cfg: dict,
     parts.append('<g id="mm-nodes">')
     for item in result.nodes:
         is_leaf = bool(item.meta.get("is_leaf"))
-        if is_leaf and not nodes_cfg.get("leaves"):
+        if is_leaf and not nodes_cfg.get("leaves") and not _has_visible_style(item):
             continue
         if not nodes_cfg.get("show", True):
             continue
-        parts.append(f'<circle cx="{item.x:.1f}" cy="{item.y:.1f}" '
-                     f'r="{float(nodes_cfg.get("size", 3.2)):.1f}" '
-                     f'fill="{nodes_cfg.get("fill", "#1E293B")}" '
-                     f'stroke="{nodes_cfg.get("stroke", "#0F172A")}" stroke-width="1"/>')
-        symbol = str((item.node.annotations or {}).get("symbol", ""))
-        if symbol:
-            parts.append(f'<text x="{item.x + 5:.1f}" y="{item.y - 5:.1f}" font-size="12" '
-                         f'font-family={_ACTIVE_FONT!r} fill="{nodes_cfg.get("fill", "#1E293B")}">'
-                         f'{_escape(symbol)}</text>')
+        parts.append(_node_marker(
+            item,
+            float(nodes_cfg.get("size", 3.2)) * (1.35 if _has_visible_style(item) else 1.0),
+            str(nodes_cfg.get("fill", "#1E293B")),
+            str(nodes_cfg.get("stroke", "#0F172A")),
+        ))
     parts.append('</g>')
 
     # 标签
@@ -816,7 +857,7 @@ def _render_rect(doc: MapDocument, result: LayoutResult, cfg: dict,
         text = _escape(item.node.title)
         if labels_cfg.get("show"):
             x = item.x + label_gap
-            color = (item.node.annotations or {}).get("label_color") or \
+            color = item.style.text_color or (item.node.annotations or {}).get("label_color") or \
                 (item.node.shape_params.get("label_color") if item.node.shape_params else None)
             parts.append(
                 f'<text x="{x:.1f}" y="{y:.1f}" font-size="{label_size:.1f}" '
@@ -1053,17 +1094,14 @@ def _render_polar(doc: MapDocument, result: LayoutResult, cfg: dict,
     parts.append('<g id="mm-nodes">')
     if nodes_cfg.get("show", True):
         for item in result.nodes:
-            if item.meta.get("is_leaf"):
+            if item.meta.get("is_leaf") and not _has_visible_style(item):
                 continue
-            parts.append(f'<circle cx="{item.x:.1f}" cy="{item.y:.1f}" '
-                         f'r="{float(nodes_cfg.get("size", 2.8)):.1f}" '
-                         f'fill="{nodes_cfg.get("fill", "#1E293B")}" '
-                         f'stroke="{nodes_cfg.get("stroke", "#0F172A")}" stroke-width="1"/>')
-            symbol = str((item.node.annotations or {}).get("symbol", ""))
-            if symbol:
-                parts.append(f'<text x="{item.x + 5:.1f}" y="{item.y - 5:.1f}" font-size="12" '
-                             f'font-family={_ACTIVE_FONT!r} fill="{nodes_cfg.get("fill", "#1E293B")}">'
-                             f'{_escape(symbol)}</text>')
+            parts.append(_node_marker(
+                item,
+                float(nodes_cfg.get("size", 2.8)) * (1.35 if _has_visible_style(item) else 1.0),
+                str(nodes_cfg.get("fill", "#1E293B")),
+                str(nodes_cfg.get("stroke", "#0F172A")),
+            ))
     parts.append('</g>')
 
     # 标签（沿半径方向）
@@ -1083,7 +1121,7 @@ def _render_polar(doc: MapDocument, result: LayoutResult, cfg: dict,
                 parts.append(
                     f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="{anchor}" '
                     f'font-size="{label_size:.1f}" font-family={_ACTIVE_FONT!r} '
-                    f'fill="{(item.node.annotations or {}).get("label_color") or labels_cfg.get("color", "#1E293B")}" '
+                    f'fill="{item.style.text_color or (item.node.annotations or {}).get("label_color") or labels_cfg.get("color", "#1E293B")}" '
                     f'transform="rotate({rotation:.1f} {x:.1f} {y:.1f})">'
                     f'{_escape(item.node.title)}</text>'
                 )
@@ -1092,7 +1130,7 @@ def _render_polar(doc: MapDocument, result: LayoutResult, cfg: dict,
                 parts.append(
                     f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="{anchor}" '
                     f'font-size="{label_size:.1f}" font-family={_ACTIVE_FONT!r} '
-                    f'fill="{(item.node.annotations or {}).get("label_color") or labels_cfg.get("color", "#1E293B")}">'
+                    f'fill="{item.style.text_color or (item.node.annotations or {}).get("label_color") or labels_cfg.get("color", "#1E293B")}">'
                     f'{_escape(item.node.title)}</text>'
                 )
     if labels_cfg.get("support"):

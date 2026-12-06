@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__, fonts
 from .ai_settings_gui import AISettingsPage
+from .i18n import translation_manager
 from .plugins import plugin_manager
 from .registry import WRITABLE
 
@@ -151,6 +152,37 @@ class ExportPage(QWidget):
         save_pref("export_format", str(self.export_format.currentData() or "svg"))
 
 
+class LanguagePage(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        group = QGroupBox("界面语言")
+        form = QFormLayout(group)
+        self.combo = QComboBox()
+        self.combo.addItem("跟随系统", "system")
+        for code, label in translation_manager.available():
+            self.combo.addItem(label, code)
+        saved = str(pref("locale", "system") or "system")
+        index = self.combo.findData(saved)
+        self.combo.setCurrentIndex(max(0, index))
+        form.addRow("语言", self.combo)
+        layout.addWidget(group)
+        hint = QLabel(
+            "默认跟随系统；系统语言不在语言包支持范围时使用英语。"
+            "语言包支持中文、英语、法语、俄语、西班牙语。"
+        )
+        hint.setStyleSheet("color:#68758A;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+
+    def save(self) -> None:
+        choice = str(self.combo.currentData() or "system")
+        save_pref("locale", choice)
+        translation_manager.apply_locale(translation_manager.resolve_locale(choice))
+
+
 class PreferencesDialog(QDialog):
     """左侧分类、右侧设置页；AI API 页仅在检测到 AI 插件时出现。"""
 
@@ -170,25 +202,29 @@ class PreferencesDialog(QDialog):
         body.addWidget(self.stack, 1)
         layout.addLayout(body, 1)
 
+        plugin_manager.load_all()
+        self.language_page: LanguagePage | None = None
+
         general = GeneralPage(self)
         self._add_page("常规", general, "general")
         appearance = AppearancePage(self)
         self._add_page("外观", appearance, "appearance")
         export = ExportPage(self)
         self._add_page("导出", export, "export")
+        if len(translation_manager.available()) > 1:
+            self.language_page = LanguagePage(self)
+            self._add_page("语言", self.language_page, "language")
 
-        plugin_manager.load_all()
         ai_config = plugin_manager.ai_config()
         if ai_config.get("vision_providers") or ai_config.get("text_defaults"):
             self.ai_page = AISettingsPage(ai_config, self)
             self._add_page("AI API", self.ai_page, "ai")
 
-        keys = [self.nav.item(i).text() for i in range(self.nav.count())]
-        index = 0
-        if initial_page == "ai" and self.ai_page is not None:
-            index = keys.index("AI API")
-        elif initial_page in ("appearance", "export"):
-            index = {"appearance": 1, "export": 2}[initial_page]
+        keys = [
+            self.stack.widget(i).property("page_key")
+            for i in range(self.stack.count())
+        ]
+        index = keys.index(initial_page) if initial_page in keys else 0
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(index)
         self.stack.setCurrentIndex(index)

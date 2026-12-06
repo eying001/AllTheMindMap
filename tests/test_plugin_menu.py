@@ -106,16 +106,16 @@ class PluginMenuTests(unittest.TestCase):
             self.assertEqual(executed.call_count, 1)
             window.close()
 
-    def test_dropping_plugin_json_adds_entry(self) -> None:
+    def test_dropping_plugin_package_adds_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "installed" / "phylo.json"
+            target = Path(tmp) / "installed" / "phylo.atmmp"
             with patch.object(plugin_manager, "plugin_dirs", return_value=[self._empty]):
                 plugin_manager.load_all(force=True)
                 window = MainWindow()
                 self.assertFalse(any("进化树工作台" in t for t in self._menu_texts(window)))
                 with patch.object(plugin_manager, "target_path", return_value=target):
                     with patch.object(PluginDialog, "exec", return_value=0):
-                        window.install_plugin_file(str(PHYLO_DIR / "phylo_newick.json"))
+                        window.install_plugin_file(str(PHYLO_DIR / "phylo_newick.atmmp"))
                 self.assertTrue(target.exists())
                 names = [p.name for p in plugin_manager.active_phylo()]
                 self.assertTrue(names)

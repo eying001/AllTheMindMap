@@ -13,6 +13,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
 from allthemindmap import registry, svg_render  # noqa: E402
 from allthemindmap.model import MapDocument, MindNode  # noqa: E402
 from allthemindmap.plugins import PluginManager  # noqa: E402
@@ -29,7 +31,30 @@ def sample_doc() -> MapDocument:
     return MapDocument(root=root, title="中心主题")
 
 
+def make_atmmp(path: Path, name: str, contributes: dict, *,
+               api: int = 3, version: str = "1.0.0") -> Path:
+    manifest = {
+        "schema": 1, "format": "atmmp", "id": "test." + name,
+        "name": name, "version": version, "description": "test",
+        "api": api, "main": "main.js",
+    }
+    main = (
+        "function activate(api) {\n"
+        "  api.contribute(" + json.dumps({"contributions": contributes}, ensure_ascii=False) + ");\n"
+        "}\nfunction deactivate() {}\n"
+    )
+    import zipfile
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        zf.writestr("main.js", main)
+    return path
+
+
 class PluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self) -> None:
         self.manager = PluginManager()
         self.manager.load_directory(EXAMPLES)
@@ -40,8 +65,9 @@ class PluginTests(unittest.TestCase):
         self.assertIn("CSV 大纲格式", names)
         self.assertIn("极光深色主题", names)
         self.assertIn("csv", self.manager.formats)
-        self.assertEqual(len(self.manager.themes), 1)
-        self.assertEqual(self.manager.themes[0].api_version, 3)
+        self.assertGreaterEqual(len(self.manager.themes), 1)
+        aurora = next(t for t in self.manager.themes if "极光" in t.name)
+        self.assertEqual(aurora.api_version, 3)
 
     def test_csv_format_roundtrip(self) -> None:
         spec = self.manager.formats["csv"]
@@ -113,6 +139,7 @@ class PluginTests(unittest.TestCase):
 
     def test_theme_changes_svg(self) -> None:
         with patch.object(svg_render, "plugin_manager", self.manager):
+            self.manager.set_enabled("JS 主题示例", False)
             svg, result = render_svg(sample_doc())
             self.assertIn("#0F172A", svg)
             self.assertIn("mm-aurora-root", svg)
@@ -120,25 +147,24 @@ class PluginTests(unittest.TestCase):
             self.assertIn('stroke-dasharray="4 3"', svg)
             self.assertEqual(result.background, "#0F172A")
 
-            theme = self.manager.themes[0]
-            self.manager.set_enabled(theme.name, False)
+            for theme in list(self.manager.themes):
+                self.manager.set_enabled(theme.name, False)
             plain, result2 = render_svg(sample_doc())
             self.assertNotIn("mm-aurora-root", plain)
             self.assertEqual(result2.background, "#ffffff")
 
-    def test_install_json_plugin(self) -> None:
+    def test_install_atmmp_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             temp_dir = Path(tmp)
-            source = temp_dir / "download.json"
-            source.write_text(json.dumps({
-                "api_version": API_VERSION,
-                "type": "format",
-                "name": "TSV 测试格式",
-                "extensions": ["tsv"],
-                "read": {"kind": "csv", "delimiter": "\t", "header": False,
-                         "depth_column": 0, "title_column": 1},
-            }, ensure_ascii=False), encoding="utf-8")
-            target = temp_dir / "plugins" / "tsv.json"
+            source = make_atmmp(
+                temp_dir / "download.atmmp", "TSV 测试格式",
+                {"formats": [{
+                    "extensions": ["tsv"], "label": "TSV",
+                    "read": {"kind": "csv", "delimiter": "\t", "header": False,
+                             "depth_column": 0, "title_column": 1},
+                }]},
+            )
+            target = temp_dir / "plugins" / "tsv.atmmp"
             manager = PluginManager()
             with patch.object(manager, "target_path", return_value=target):
                 installed, plugin = manager.install(source)
@@ -152,10 +178,10 @@ class PluginTests(unittest.TestCase):
                 _, plugin2 = manager.install(source, overwrite=True)
             self.assertEqual(plugin2.name, "TSV 测试格式")
 
-    def test_bad_json_plugin_is_isolated(self) -> None:
+    def test_bad_atmmp_plugin_is_isolated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            broken = Path(tmp) / "broken.json"
-            broken.write_text("{ this is not json", encoding="utf-8")
+            broken = Path(tmp) / "broken.atmmp"
+            broken.write_bytes(b"not a zip")
             manager = PluginManager()
             manager.load_directory(tmp)
             self.assertEqual(manager.plugins, [])
@@ -163,29 +189,25 @@ class PluginTests(unittest.TestCase):
 
     def test_api_version_is_checked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            plugin = Path(tmp) / "future.json"
-            plugin.write_text(json.dumps({
-                "api_version": API_VERSION + 1,
-                "type": "theme",
-                "name": "未来主题",
-            }), encoding="utf-8")
+            plugin = make_atmmp(
+                Path(tmp) / "future.atmmp", "未来主题",
+                {"themes": {"label": "未来"}}, api=API_VERSION + 1,
+            )
             manager = PluginManager()
             manager.load_directory(tmp)
             self.assertEqual(manager.plugins, [])
-            self.assertTrue(any("API 版本" in error for error in manager.errors))
+            self.assertTrue(any("API" in error for error in manager.errors))
 
     def test_editor_plugin_capabilities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            plugin = Path(tmp) / "editor.json"
-            plugin.write_text(json.dumps({
-                "api_version": 2,
-                "type": "editor",
-                "name": "节点编辑测试",
-                "node_drag": True,
-                "shape_editor": True,
-                "edge_routing": "orthogonal",
-                "shapes": ["rect", "star", "pen"],
-            }), encoding="utf-8")
+            make_atmmp(
+                Path(tmp) / "editor.atmmp", "节点编辑测试",
+                {"editor": {
+                    "node_drag": True, "shape_editor": True,
+                    "edge_routing": "orthogonal",
+                    "shapes": ["rect", "star", "pen"],
+                }}, api=2,
+            )
             manager = PluginManager()
             manager.load_directory(tmp)
             self.assertEqual(manager.errors, [])
@@ -194,7 +216,7 @@ class PluginTests(unittest.TestCase):
             self.assertTrue(manager.editor_shape_editing())
             self.assertEqual(manager.default_edge_routing(), "orthogonal")
             self.assertEqual(manager.editor_shapes(), ["rect", "star", "pen"])
-            self.assertEqual(manager.snapshot()[0]["kind"], "节点编辑")
+            self.assertEqual(manager.snapshot()[0]["kind"], "JS 沙箱")
 
     def test_core_does_not_load_phylo_without_plugin(self) -> None:
         """未启用以进化树插件时，核心插件引擎不导入进化树实现模块。"""

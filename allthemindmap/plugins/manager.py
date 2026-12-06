@@ -1,13 +1,16 @@
-"""JSON 插件发现、加载、安装与分发。
+"""插件发现、加载、安装与分发。
 
-插件以 ``.json`` 文件形式发布；任何单个插件出错都不会让主程序崩溃，
-错误统一记入 ``errors``，可在 GUI 的“插件管理”窗口查看。
+插件以 ``.atmmp`` 包（ZIP + manifest.json + main.js）发布；任何单个插件
+出错都不会让主程序崩溃，错误统一记入 ``errors``，可在 GUI 的“插件管理”
+窗口查看。
 """
 from __future__ import annotations
 
 import os
 import shutil
 import sys
+
+from PySide6.QtCore import QCoreApplication
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -21,12 +24,13 @@ from .api import (
     EditorPlugin,
     FormatPlugin,
     ImagePlugin,
+    JSPlugin,
     Plugin,
     PhyloPlugin,
     ThemePlugin,
     WorkflowPlugin,
 )
-from .json_plugins import JsonPluginError, load_json_plugin, plugin_filename
+from .json_plugins import JsonPluginError, plugin_filename
 
 
 def app_dir() -> Path:
@@ -54,6 +58,7 @@ class PluginManager:
         self.plugins: list[Plugin] = []
         self.errors: list[str] = []
         self.loaded = False
+        self.js_deferred = False
 
     # ---------------------------- 发现与加载 ----------------------------
 
@@ -73,11 +78,14 @@ class PluginManager:
         return unique
 
     def load_all(self, force: bool = False) -> None:
-        """加载全部 JSON 插件；重复调用默认无副作用。"""
+        """加载全部 .atmmp 插件；重复调用默认无副作用。"""
         if self.loaded and not force:
             return
         self.loaded = True
+        if QCoreApplication.instance() is not None:
+            self.js_deferred = False
         if force:
+            self._dispose_js_plugins()
             self.formats.clear()
             self.themes.clear()
             self.phylo.clear()
@@ -90,20 +98,40 @@ class PluginManager:
         for directory in self.plugin_dirs():
             self.load_directory(directory)
 
+    def _dispose_js_plugins(self) -> None:
+        for plugin in self.plugins:
+            if isinstance(plugin, JSPlugin) and plugin.bridge is not None:
+                try:
+                    plugin.bridge.deactivate()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def load_directory(self, directory: str | Path) -> None:
         path = Path(directory).expanduser()
         if not path.is_dir():
             return
-        for entry in sorted(path.glob("*.json"), key=lambda p: p.name):
+        entries = list(path.glob("*.atmmp"))
+        for entry in sorted(entries, key=lambda p: p.name):
             if entry.name.startswith("."):
                 continue
             self.load_file(entry)
 
     def load_file(self, path: str | Path) -> Plugin | None:
+        path = Path(path)
         try:
-            plugin = load_json_plugin(path)
+            if path.suffix.lower() == ".atmmp":
+                if QCoreApplication.instance() is None:
+                    # GUI 启动前没有 QCoreApplication，不能构造 QJSEngine；
+                    # MainWindow 创建后会强制重新扫描。
+                    self.js_deferred = True
+                    return None
+                from .js_plugins import load_atmmp_plugin
+
+                plugin = load_atmmp_plugin(path, self)
+            else:
+                raise JsonPluginError("插件必须是 .atmmp 包")
         except Exception as exc:  # noqa: BLE001 - 单个插件失败不影响宿主
-            self._error(f"{Path(path).name}: {type(exc).__name__}: {exc}")
+            self._error(f"{path.name}: {type(exc).__name__}: {exc}")
             return None
         self._register(plugin)
         return plugin
@@ -135,25 +163,30 @@ class PluginManager:
 
     # ---------------------------- 安装 ----------------------------
 
-    def target_path(self, plugin_name: str) -> Path:
-        return app_dir() / "plugins" / plugin_filename(plugin_name)
+    def target_path(self, plugin_name: str, suffix: str = ".atmmp") -> Path:
+        return app_dir() / "plugins" / plugin_filename(plugin_name, suffix)
 
     def install(self, source: str | Path, overwrite: bool = False) -> tuple[Path, Plugin]:
-        """校验、复制并立即加载一个外部 JSON 插件。
+        """校验、复制并立即加载一个外部 .atmmp 插件包。
 
         返回 ``(安装路径, 插件对象)``；目标已存在且 ``overwrite=False`` 时抛错。
         """
         source_path = Path(source).resolve()
-        if source_path.suffix.lower() != ".json":
-            raise JsonPluginError("插件文件必须是 .json 格式")
-        plugin = load_json_plugin(source_path)
-        target = self.target_path(plugin.name)
+        suffix = source_path.suffix.lower()
+        if suffix != ".atmmp":
+            raise JsonPluginError("插件文件必须是 .atmmp 包")
+        from .js_plugins import load_atmmp_plugin
+
+        preview = load_atmmp_plugin(source_path, self)
+        target = self.target_path(preview.name, suffix)
         if target.exists() and not overwrite:
             raise JsonPluginError(f"插件已存在: {target.name}")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source_path, target)
         # 替换同名旧插件后立即生效，无需重启或重新扫描全部目录
-        for old in [p for p in self.plugins if p.name == plugin.name]:
+        for old in [p for p in self.plugins if p.name == preview.name]:
+            if isinstance(old, JSPlugin) and old.bridge is not None:
+                old.bridge.deactivate()
             self.plugins.remove(old)
             if isinstance(old, FormatPlugin):
                 for ext, registered in list(self.formats.items()):
@@ -169,6 +202,9 @@ class PluginManager:
                 self.images.remove(old)
             if isinstance(old, AIPlugin) and old in self.ais:
                 self.ais.remove(old)
+            if isinstance(old, WorkflowPlugin) and old in self.workflows:
+                self.workflows.remove(old)
+        plugin = load_atmmp_plugin(target, self)
         plugin.source = str(target)
         self._register(plugin)
         return target, plugin
@@ -193,6 +229,8 @@ class PluginManager:
         targets = [plugin]
         if isinstance(plugin, WorkflowPlugin):
             targets.extend(plugin.children)
+        if isinstance(plugin, JSPlugin) and plugin.bridge is not None:
+            plugin.bridge.deactivate()
         if source.exists():
             if source.is_dir():
                 shutil.rmtree(source)
@@ -372,6 +410,12 @@ class PluginManager:
         return entries
 
     def open_workflow(self, plugin: WorkflowPlugin, command_id: str, owner: Any) -> None:
+        if isinstance(plugin, JSPlugin):
+            if plugin.bridge is None:
+                raise RuntimeError(f"JS 插件未激活：{plugin.name}")
+            if command_id in plugin.bridge.callbacks:
+                plugin.bridge.run(command_id)
+                return
         from .workflow_gui import WorkflowRunner
 
         WorkflowRunner(owner, plugin, command_id).exec()
@@ -634,12 +678,29 @@ class PluginManager:
 
     # ---------------------------- 管理辅助 ----------------------------
 
+    def _reactivate_js(self, plugin: JSPlugin) -> None:
+        from .js_plugins import load_atmmp_plugin
+
+        fresh = load_atmmp_plugin(plugin.source, self)
+        fresh.bridge.plugin = plugin
+        plugin.engine = fresh.engine
+        plugin.bridge = fresh.bridge
+        plugin.commands = fresh.commands
+        plugin.contributions = fresh.contributions
+        plugin.menus = fresh.menus
+
     def set_enabled(self, name: str, enabled: bool) -> bool:
         found = False
         for plugin in self.plugins:
             if plugin.name == name:
                 plugin.enabled = enabled
                 found = True
+                if isinstance(plugin, JSPlugin) and plugin.bridge is not None:
+                    if not enabled:
+                        plugin.bridge.deactivate()
+                    elif enabled:
+                        # 重新 activate 会重建命令和语言注册
+                        self._reactivate_js(plugin)
                 if isinstance(plugin, WorkflowPlugin):
                     for child in plugin.children:
                         child.enabled = enabled
@@ -657,10 +718,20 @@ class PluginManager:
     def find(self, name: str) -> Plugin | None:
         return next((p for p in self.plugins if p.name == name), None)
 
+    def owner_widget(self):
+        """JS API 的对话框父窗口由调用方提供；默认无父窗口。"""
+        return None
+
     def snapshot(self) -> list[dict[str, str]]:
         rows: list[dict[str, str]] = []
         for plugin in self.plugins:
-            if isinstance(plugin, WorkflowPlugin):
+            if isinstance(plugin, JSPlugin):
+                kind = "JS 沙箱"
+                detail = (
+                    f"{len(plugin.commands or {})} 个命令 · "
+                    f"{len(plugin.manifest.get('permissions', []) or [])} 项权限"
+                )
+            elif isinstance(plugin, WorkflowPlugin):
                 kind = "工作流"
                 detail = (
                     f"schema {plugin.schema} · "

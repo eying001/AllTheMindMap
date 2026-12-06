@@ -2,7 +2,7 @@
 
 插件作者只需编写 JSON 文件；本包中的 Python 类型与函数是宿主内部实现。
 """
-from .api import API_VERSION, AIPlugin, PLUGIN_PATH_ENV, EditorPlugin, ImagePlugin, Plugin, PluginAPI, WorkflowPlugin
+from .api import API_VERSION, AIPlugin, JSPlugin, PLUGIN_PATH_ENV, EditorPlugin, ImagePlugin, Plugin, PluginAPI, WorkflowPlugin
 from .json_plugins import (
     JsonPluginError,
     JsonTheme,
@@ -17,6 +17,7 @@ __all__ = [
     "AIPlugin",
     "EditorPlugin",
     "ImagePlugin",
+    "JSPlugin",
     "PLUGIN_PATH_ENV",
     "JsonPluginError",
     "JsonTheme",

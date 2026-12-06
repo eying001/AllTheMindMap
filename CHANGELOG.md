@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.4.0
+
+- 方案 C：新增 QJSEngine JavaScript 插件运行时，插件统一打包为 `.atmmp`（ZIP + manifest.json + main.js）。
+- 开放完整宿主 API：文件系统、HTTP、UI 对话框、QSettings、应用信息；不再使用权限白名单。
+- 旧 `.json` 插件格式完全移除，不再加载。
+- 插件管理、安装、卸载、启用/禁用只处理 `.atmmp`。
+- 新增「首选项 → 语言」，支持中文、英语、法语、俄语、西班牙语（不含阿拉伯语）。
+- 语言默认跟随系统；不支持的系统语言回退英语。
+- 新增 `.atmmp` 示例：Hello、主题、语言包、节点编辑、图片、CSV、AI、iTOL。
+- 安装包内置 `node_editor.atmmp`、`image_support.atmmp`、`language_pack.atmmp`。
+
 ## 0.3.3
 
 - 修复 OPML 的“打开方式”仍显示旧 MindMapStudio 名称的问题。

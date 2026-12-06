@@ -5,18 +5,21 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QScrollArea, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
+    QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget,
+    QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from ..svg_render import export_pdf, render_svg
 from .api import PhyloPlugin
 from .phylo import diagnose
+from .phylo_visual import PhyloVisualMixin
 
 
-class PhyloDialog(QDialog):
+class PhyloDialog(PhyloVisualMixin, QDialog):
     """进化树插件工作台：布局、注释、图例、导出与诊断。"""
 
     def __init__(self, owner: "MainWindow", plugin: PhyloPlugin) -> None:
@@ -80,27 +83,21 @@ class PhyloDialog(QDialog):
         form.addRow("画布背景", self.background_edit)
         content_layout.addWidget(layout_box)
 
-        annotation_box = QGroupBox("数据集注释（JSON 规则）", self)
+        annotation_box = QGroupBox("可视化注释与数据集", self)
         ann_layout = QVBoxLayout(annotation_box)
-        rule_hint = QLabel(
-            "注释规则使用 JSON 数组；支持的键见插件说明。"
-        )
-        rule_hint.setWordWrap(True)
-        rule_hint.setToolTip(
-            "规则格式：{\"when\":{\"id\":\"tree-3\"},\"style\":{\"fill\":\"url(#phylo_stripe)\","
-            "\"heatmap\":0.8,\"symbol\":\"★\",\"branch_color\":\"#0EA5E9\"}}"
-        )
-        ann_layout.addWidget(rule_hint)
-        self.rules_edit = QPlainTextEdit(self)
-        self.rules_edit.setPlainText(json.dumps(plugin.annotation_rules or [], ensure_ascii=False, indent=2))
-        self.rules_edit.setMinimumHeight(130)
-        ann_layout.addWidget(self.rules_edit)
-        self.defs_edit = QPlainTextEdit(self)
-        self.defs_edit.setPlaceholderText("<defs><pattern id=\"phylo_stripe\">…</pattern></defs>")
-        self.defs_edit.setPlainText(plugin.defs or "")
-        self.defs_edit.setMinimumHeight(60)
-        ann_layout.addWidget(QLabel("SVG <defs>（条纹/渐变图案）"))
-        ann_layout.addWidget(self.defs_edit)
+        self.annotation_tabs = QTabWidget(self)
+        self.node_rules = [dict(item) for item in (plugin.annotation_rules or []) if isinstance(item, dict)]
+        self.branch_rule_items = [dict(item) for item in (plugin.branch_rules or []) if isinstance(item, dict)]
+        self.highlight_items = [dict(item) for item in (plugin.highlights or []) if isinstance(item, dict)]
+        self.dataset_items = [dict(item) for item in (plugin.datasets or []) if isinstance(item, dict)]
+        self.legend_items_data = [dict(item) for item in ((plugin.legend or {}).get("items") or []) if isinstance(item, dict)]
+        self.annotation_tabs.addTab(self._build_node_tab(), "节点样式")
+        self.annotation_tabs.addTab(self._build_branch_tab(), "分支颜色")
+        self.annotation_tabs.addTab(self._build_highlight_tab(), "高亮")
+        self.annotation_tabs.addTab(self._build_dataset_tab(), "数据集")
+        self.annotation_tabs.addTab(self._build_legend_tab(), "图例")
+        self.annotation_tabs.addTab(self._build_advanced_tab(), "高级 JSON")
+        ann_layout.addWidget(self.annotation_tabs)
         content_layout.addWidget(annotation_box)
 
         legend_box = QGroupBox("图例配置", self)
@@ -113,10 +110,7 @@ class PhyloDialog(QDialog):
         self.legend_position.addItems(["bottom-left", "bottom-right", "top-left", "top-right"])
         self.legend_position.setCurrentText(str(legend.get("position") or "bottom-left"))
         legend_form.addRow("标题 / 位置", self._row(self.legend_title, self.legend_position))
-        self.legend_items = QPlainTextEdit(self)
-        self.legend_items.setPlainText(json.dumps(legend.get("items") or [], ensure_ascii=False, indent=2))
-        self.legend_items.setMinimumHeight(65)
-        legend_form.addRow("条目 JSON", self.legend_items)
+        legend_form.addRow(QLabel("条目在上方“图例”标签中可视化编辑。"))
         content_layout.addWidget(legend_box)
 
         export_box = QGroupBox("出版级导出设置", self)
@@ -182,12 +176,24 @@ class PhyloDialog(QDialog):
         return value
 
     def apply_settings(self) -> bool:
-        rules = self._json_list(self.rules_edit, "注释规则")
-        if rules is None:
+        rules = list(self.node_rules)
+        items = []
+        for row in range(self.legend_table.rowCount()):
+            color_item = self.legend_table.item(row, 0)
+            label_item = self.legend_table.item(row, 1)
+            color = color_item.text().strip() if color_item else ""
+            label = label_item.text().strip() if label_item else ""
+            if color or label:
+                items.append({"color": color or "#64748B", "label": label})
+        try:
+            datasets = json.loads(self.datasets_edit.toPlainText() or "[]")
+        except json.JSONDecodeError as exc:
+            QMessageBox.warning(self, "数据集 JSON 错误", str(exc))
             return False
-        items = self._json_list(self.legend_items, "图例条目")
-        if items is None:
+        if not isinstance(datasets, list):
+            QMessageBox.warning(self, "数据集 JSON 错误", "必须是数组")
             return False
+        self.dataset_items = [item for item in datasets if isinstance(item, dict)]
         cfg = dict(self.plugin.layout_config or {})
         cfg.update({
             "layout": self.layout_combo.currentText(),
@@ -205,6 +211,9 @@ class PhyloDialog(QDialog):
         if str(getattr(self.plugin, "engine", "") or "").lower() == "itol":
             self.plugin.labels = {**(self.plugin.labels or {}), "size": self.font_size.value()}
         self.plugin.annotation_rules = rules
+        self.plugin.branch_rules = list(self.branch_rule_items)
+        self.plugin.highlights = list(self.highlight_items)
+        self.plugin.datasets = list(self.dataset_items)
         self.plugin.background = self.background_edit.text().strip()
         self.plugin.defs = self.defs_edit.toPlainText()
         self.plugin.legend = {
@@ -228,25 +237,15 @@ class PhyloDialog(QDialog):
         if not self.apply_settings():
             return
         source = Path(self.plugin.source)
-        if not source.exists() or source.suffix.lower() != ".json":
-            QMessageBox.warning(self, "保存失败", "插件来源不是可写的 JSON 文件")
+        if not source.exists() or source.suffix.lower() != ".atmmp":
+            QMessageBox.warning(self, "保存失败", "插件来源不是 .atmmp 包")
             return
-        try:
-            data = json.loads(source.read_text(encoding="utf-8-sig"))
-            data.update({
-                "api_version": self.plugin.api_version,
-                "layout": self.plugin.layout,
-                "layout_config": self.plugin.layout_config,
-                "annotation_rules": self.plugin.annotation_rules,
-                "legend": self.plugin.legend,
-                "export": self.plugin.export,
-                "background": self.plugin.background,
-                "defs": self.plugin.defs,
-            })
-            source.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.owner.statusBar().showMessage(f"配置已保存：{source}")
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "保存失败", f"{type(exc).__name__}: {exc}")
+        QMessageBox.information(
+            self, "插件包",
+            "当前设置已在本次运行中生效；.atmmp 是只读插件包，"
+            "请修改插件源码后重新打包。",
+        )
+        return
 
     def export_svg(self) -> None:
         if self.owner.doc is None:

@@ -8,37 +8,40 @@ from pathlib import Path
 
 from unittest.mock import patch
 
+from PySide6.QtWidgets import QApplication
+
 from allthemindmap.plugins.manager import PluginManager
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkflowPluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self) -> None:
         self.manager = PluginManager()
         self.manager.load_directory(ROOT / "examples" / "plugins")
 
-    def test_all_example_json_are_schema4(self) -> None:
-        for path in sorted((ROOT / "examples" / "plugins").glob("*.json")):
-            data = json.loads(path.read_text(encoding="utf-8"))
-            with self.subTest(path=path.name):
-                self.assertEqual(data.get("schema"), 4)
-                self.assertNotIn("type", data)
-                self.assertIsInstance(data.get("contributes"), dict)
-
-    def test_itol_package_json_is_schema4(self) -> None:
-        path = ROOT / "examples" / "plugins" / "itol_style_plugin.zip"
-        with zipfile.ZipFile(path) as zf:
-            data = json.loads(zf.read("itol_style_plugin/itol_style.json"))
-        self.assertEqual(data.get("schema"), 4)
-        self.assertIn("phylo", data.get("contributes", {}))
+    def test_all_examples_are_atmmp_packages(self) -> None:
+        packages = sorted((ROOT / "examples" / "plugins").glob("*.atmmp"))
+        self.assertGreaterEqual(len(packages), 3)
+        for path in packages:
+            with zipfile.ZipFile(path) as zf:
+                names = zf.namelist()
+                with self.subTest(path=path.name):
+                    self.assertIn("manifest.json", names)
+                    self.assertIn("main.js", names)
+                    manifest = json.loads(zf.read("manifest.json"))
+                    self.assertEqual(manifest.get("format"), "atmmp")
+                    self.assertTrue(manifest.get("name"))
 
     def test_contributions_are_expanded(self) -> None:
         self.assertIn("csv", self.manager.formats)
         self.assertTrue(self.manager.editor_shape_editing())
         self.assertTrue(self.manager.image_enabled())
         self.assertTrue(self.manager.themes)
-        # iTOL 只在 zip 中，不在自动加载目录；单独验证其 v4 清单即可
         self.assertTrue(self.manager.active_workflows())
 
     def test_ai_workflow_asks_for_api_before_file_picker(self) -> None:
@@ -58,7 +61,10 @@ class WorkflowPluginTests(unittest.TestCase):
 
     def test_ai_workflow_commands(self) -> None:
         entries = self.manager.workflow_entries()
-        commands = {command_id for _, command_id, _ in entries}
+        commands = {
+            command_id for plugin, command_id, _ in entries
+            if plugin.name.startswith("AI 思维导图助手")
+        }
         self.assertEqual(
             commands,
             {"image_to_map", "files_to_map", "folder_relations", "folder_review"},

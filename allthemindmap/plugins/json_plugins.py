@@ -23,7 +23,7 @@ from .api import (
 
 
 class JsonPluginError(ValueError):
-    """JSON 插件格式不合法。"""
+    """插件格式不合法。"""
 
 
 def _local(tag: str) -> str:
@@ -851,6 +851,6 @@ def load_json_plugin(path: str | Path) -> FormatPlugin | JsonTheme:
     return build_json_plugin(data, source=source)
 
 
-def plugin_filename(name: str) -> str:
+def plugin_filename(name: str, suffix: str = ".atmmp") -> str:
     slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", name).strip("_")
-    return (slug or "plugin") + ".json"
+    return (slug or "plugin") + suffix
