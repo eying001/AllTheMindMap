@@ -30,7 +30,7 @@ function deactivate() {}
 - `多语言包-language-pack.atmmp`：中文、英语、法语、俄语、西班牙语
 - `节点布局与形状编辑器.atmmp`
 - `图片嵌入.atmmp`
-- `极光深色主题.atmmp`
+- `美学主题模板包.atmmp`：9 套主题模板（含极光深色），在「编辑」二级菜单切换
 - `CSV 大纲格式.atmmp`
 - `AI 思维导图助手.atmmp`
 - `iTOL风格进化树.atmmp`（Newick / iTOL 风格进化树）
