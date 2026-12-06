@@ -41,11 +41,15 @@ class _WorkflowWorker(QThread):
 class WorkflowRunner(QDialog):
     """按 plugin.commands 中声明的步骤执行一个命令。"""
 
-    def __init__(self, owner, plugin, command_id: str, parent=None) -> None:
+    def __init__(self, owner, plugin, command_id: str,
+                 initial_files: list[str] | None = None,
+                 initial_folder: str = "", parent=None) -> None:
         super().__init__(parent or owner)
         self.owner = owner
         self.plugin = plugin
         self.command_id = command_id
+        self.initial_files = [str(item) for item in (initial_files or [])]
+        self.initial_folder = str(initial_folder or "")
         self.command = dict(plugin.commands.get(command_id) or {})
         self.ai_config = dict((plugin.contributions or {}).get("ai") or {})
         self.settings = QSettings("AllTheMindMap", "AI")
@@ -119,6 +123,26 @@ class WorkflowRunner(QDialog):
         self._choose_input()
 
     def _choose_input(self) -> None:
+        if self.initial_files or self.initial_folder:
+            if self.input_type == "images" and self.initial_files:
+                try:
+                    self.pictures = [
+                        ai_client.prepare_vision_image(images.read_image_file(path))
+                        for path in self.initial_files
+                    ]
+                    self.files = list(self.initial_files)
+                except Exception as exc:  # noqa: BLE001
+                    self.status.setText(f"图片读取失败：{exc}")
+            elif self.input_type == "files":
+                self.files = list(self.initial_files)
+            elif self.input_type == "folder":
+                self.folder = self.initial_folder or (
+                    self.initial_files[0] if self.initial_files else ""
+                )
+            self.initial_files = []
+            self.initial_folder = ""
+            self._update_input_label()
+            return
         if self.input_type == "images":
             paths, _ = QFileDialog.getOpenFileNames(
                 self, "选择图片", "",

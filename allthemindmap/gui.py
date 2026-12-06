@@ -152,14 +152,10 @@ class MindMapView(QGraphicsView):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
-        for url in event.mimeData().urls():
-            if url.isLocalFile():
-                path = url.toLocalFile()
-                if path.lower().endswith(".atmmp"):
-                    self.owner.install_plugin_file(path)
-                else:
-                    self.owner.open_file(path)
-                break
+        paths = [url.toLocalFile() for url in event.mimeData().urls()
+                 if url.isLocalFile()]
+        if paths:
+            self.owner.open_dropped_paths(paths)
         event.acceptProposedAction()
 
 
@@ -946,17 +942,75 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
-        """拖入导图文件立即打开；拖入 .atmmp 插件包则打开插件窗口并安装。"""
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = url.toLocalFile()
-            if path.lower().endswith(".atmmp"):
-                self.install_plugin_file(path)
-            else:
-                self.open_file(path)
-            break
+        """拖入文件/文件夹：优先交给 AI 插件处理，否则按普通文件打开。"""
+        paths = [url.toLocalFile() for url in event.mimeData().urls()
+                 if url.isLocalFile()]
+        if paths:
+            self.open_dropped_paths(paths)
         event.acceptProposedAction()
+
+    def open_dropped_paths(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        # 插件包优先安装，不参与 AI 输入
+        packages = [p for p in paths if p.lower().endswith(".atmmp")]
+        if packages:
+            for path in packages:
+                self.install_plugin_file(path)
+            return
+        if self._try_ai_drop(paths):
+            return
+        for path in paths:
+            if Path(path).is_dir():
+                self.statusBar().showMessage("文件夹需要安装并启用 AI 插件后才能处理")
+                continue
+            self.open_file(path)
+
+    def _try_ai_drop(self, paths: list[str]) -> bool:
+        """把拖入的图片/文档/文件夹映射到 AI 工作流命令。"""
+        if not plugin_manager.ai_enabled() and not any(
+            p.name.startswith("AI 思维导图助手") for p in plugin_manager.plugins
+        ):
+            return False
+        dirs = [p for p in paths if Path(p).is_dir()]
+        images = [p for p in paths if Path(p).suffix.lower() in
+                  {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}]
+        normal_exts = {".opml", ".xmind", ".mm", ".mmap", ".xmmap",
+                       ".mmat", ".xmmat", ".twdx", ".md", ".markdown"}
+        documents = [p for p in paths if p not in images and p not in dirs
+                     and Path(p).suffix.lower() not in normal_exts]
+        candidates: list[tuple[object, str, dict]] = []
+        for plugin, command_id, command in plugin_manager.workflow_entries():
+            if not plugin.name.startswith("AI 思维导图助手"):
+                continue
+            input_type = str(command.get("input") or "none").lower()
+            if dirs and input_type == "folder":
+                candidates.append((plugin, command_id, command))
+            elif images and input_type == "images" and not dirs:
+                candidates.append((plugin, command_id, command))
+            elif documents and input_type == "files" and not dirs:
+                candidates.append((plugin, command_id, command))
+        if not candidates:
+            return False
+
+        def run(plugin, command_id: str) -> None:
+            plugin_manager.open_workflow(
+                plugin, command_id, self,
+                initial_files=images or documents or dirs,
+                initial_folder=dirs[0] if dirs else "",
+            )
+            self.refresh_all_tabs()
+
+        if len(candidates) == 1:
+            plugin, command_id, _ = candidates[0]
+            run(plugin, command_id)
+            return True
+        menu = QMenu(self)
+        for plugin, command_id, command in candidates:
+            title = str(command.get("title") or command_id)
+            menu.addAction(title, lambda p=plugin, cid=command_id: run(p, cid))
+        menu.exec(self.mapToGlobal(self.rect().center()))
+        return True
 
     def install_plugin_file(self, path: str) -> None:
         dialog = PluginDialog(self)

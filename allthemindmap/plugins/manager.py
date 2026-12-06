@@ -409,7 +409,9 @@ class PluginManager:
                     entries.append((plugin, command_id, command))
         return entries
 
-    def open_workflow(self, plugin: WorkflowPlugin, command_id: str, owner: Any) -> None:
+    def open_workflow(self, plugin: WorkflowPlugin, command_id: str, owner: Any,
+                      initial_files: list[str] | None = None,
+                      initial_folder: str = "") -> None:
         if isinstance(plugin, JSPlugin):
             if plugin.bridge is None:
                 raise RuntimeError(f"JS 插件未激活：{plugin.name}")
@@ -418,7 +420,9 @@ class PluginManager:
                 return
         from .workflow_gui import WorkflowRunner
 
-        WorkflowRunner(owner, plugin, command_id).exec()
+        WorkflowRunner(owner, plugin, command_id,
+                       initial_files=initial_files,
+                       initial_folder=initial_folder).exec()
 
     # ---------------------------- 节点编辑能力 ----------------------------
 
