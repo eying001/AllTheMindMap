@@ -1,15 +1,107 @@
 """文字格式对话框：字体、字号、颜色，供重命名与画布右键菜单复用。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+import html
+
+from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtGui import (
+    QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextOption,
+)
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout,
+    QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout,
     QWidget,
 )
 
 from . import fonts
+from .text_utils import expand_title_lines
+
+
+class NewlineHighlighter(QSyntaxHighlighter):
+    """把 \\n 换行标记显示成红色小字；$\\n 不标记。"""
+
+    def __init__(self, document) -> None:
+        super().__init__(document)
+        self.pattern = QRegularExpression(r"(?<!\$)\\n")
+        self.format = QTextCharFormat()
+        self.format.setForeground(QColor("#DC2626"))
+        font = QFont()
+        font.setPointSize(7)
+        font.setBold(True)
+        self.format.setFont(font)
+
+    def highlightBlock(self, text: str) -> None:
+        match = self.pattern.match(text)
+        while match.hasMatch():
+            start = match.capturedStart()
+            self.setFormat(start, match.capturedLength(), self.format)
+            match = self.pattern.match(text, start + match.capturedLength())
+
+
+class NewlineTextEdit(QPlainTextEdit):
+    """单行语义的标题输入框：回车插入字面量 \\n，而不是真正换行。"""
+
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.setPlainText(str(text))
+        self.setFixedHeight(66)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setWordWrapMode(QTextOption.WrapMode.NoWrap)
+        self.setTabChangesFocus(True)
+        self.setPlaceholderText("输入 \\n 换行；输入 $\\n 显示字面量 \\n")
+        self.highlighter = NewlineHighlighter(self.document())
+        self.textChanged.connect(self._style_newline_markers)
+        self._style_newline_markers()
+
+    def _style_newline_markers(self) -> None:
+        """直接给输入框中的 \\n 加红色小字格式。"""
+        if getattr(self, "_styling", False):
+            return
+        self._styling = True
+        try:
+            position = self.textCursor().position()
+            document = self.document()
+            cursor = QTextCursor(document)
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.setCharFormat(QTextCharFormat())
+            pattern = QRegularExpression(r"(?<!\$)\\n")
+            match = pattern.match(document.toPlainText())
+            mark_format = QTextCharFormat()
+            mark_format.setForeground(QColor("#DC2626"))
+            font = QFont(document.defaultFont())
+            font.setPointSize(7)
+            font.setBold(True)
+            mark_format.setFont(font)
+            while match.hasMatch():
+                start = match.capturedStart()
+                cursor.setPosition(start)
+                cursor.setPosition(start + match.capturedLength(),
+                                    QTextCursor.MoveMode.KeepAnchor)
+                cursor.mergeCharFormat(mark_format)
+                match = pattern.match(document.toPlainText(), start + match.capturedLength())
+            cursor.setPosition(min(position, document.characterCount() - 1))
+            self.setTextCursor(cursor)
+        finally:
+            self._styling = False
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.insertPlainText("\\n")
+            return
+        super().keyPressEvent(event)
+
+    def insertFromMimeData(self, source) -> None:
+        if source.hasText():
+            text = source.text().replace("\r\n", "\\n").replace("\n", "\\n")
+            self.insertPlainText(text)
+            return
+        super().insertFromMimeData(source)
+
+    def text(self) -> str:
+        return self.toPlainText().replace("\r\n", "\\n").replace("\n", "\\n")
+
+    def setText(self, value: str) -> None:
+        self.setPlainText(str(value or ""))
 
 
 class TextFormatDialog(QDialog):
@@ -33,8 +125,9 @@ class TextFormatDialog(QDialog):
         form = QFormLayout()
         self.title_edit = None
         if allow_title:
-            self.title_edit = QLineEdit(str(getattr(first, "title", "")), self)
+            self.title_edit = NewlineTextEdit(str(getattr(first, "title", "")), self)
             form.addRow("主题内容", self.title_edit)
+            form.addRow(QLabel("红色小字 \\n = 换行；$\\n = 显示字面量 \\n"))
 
         self.font_combo = QComboBox(self)
         self.font_combo.setMaxVisibleItems(30)
@@ -75,6 +168,8 @@ class TextFormatDialog(QDialog):
         self.color_clear.clicked.connect(self._clear_color)
         self.font_combo.currentIndexChanged.connect(self._refresh_preview)
         self.size_spin.valueChanged.connect(self._refresh_preview)
+        if self.title_edit is not None:
+            self.title_edit.textChanged.connect(self._refresh_preview)
         self._paint_color()
         self._refresh_preview()
 
@@ -115,6 +210,8 @@ class TextFormatDialog(QDialog):
         self.preview.setStyleSheet(f"color: {color};")
         font = QFont(family, size)
         self.preview.setFont(font)
+        text = self.title_edit.text() if self.title_edit is not None else "示例文字 Aa 123"
+        self.preview.setText("<br>".join(html.escape(line) for line in expand_title_lines(text)))
 
     def _choose_color(self) -> None:
         color = QColorDialog.getColor(

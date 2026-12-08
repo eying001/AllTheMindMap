@@ -68,8 +68,16 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(len(result.nodes), doc.node_count)
         text = "解析激活/失活门控、光适应、颜色调谐与离子选择性" * 3
         lines = wrap_text(text, max_units=16, max_lines=6)
-        self.assertLessEqual(len(lines), 6)
-        self.assertTrue("".join(lines).startswith(text[:20]))
+        self.assertEqual(lines, [text])  # 没有显式换行时保持单行，不再自动折行
+        self.assertTrue(lines[0].startswith(text[:20]))
+
+    def test_explicit_newline_tokens(self) -> None:
+        from allthemindmap.text_utils import expand_title_lines
+
+        self.assertEqual(expand_title_lines("第一行\\n第二行"), ["第一行", "第二行"])
+        self.assertEqual(expand_title_lines("显示 $\\n 字面量"), ["显示 \\n 字面量"])
+        self.assertEqual(expand_title_lines("$x 保持原样"), ["$x 保持原样"])
+        self.assertEqual(expand_title_lines("单行"), ["单行"])
 
     def test_editing_logic(self) -> None:
         doc = sample_doc()

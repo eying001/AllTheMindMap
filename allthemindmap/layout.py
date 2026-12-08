@@ -29,29 +29,10 @@ def _ellipsize(value: str, max_units: float) -> str:
 
 
 def wrap_text(value: str, max_units: float = 17.0, max_lines: int = 6) -> list[str]:
-    value = " ".join((value or "").split())
-    if not value:
-        return [""]
-    lines: list[str] = []
-    current = ""
-    units = 0.0
-    for ch in value:
-        u = char_units(ch)
-        if units + u > max_units and current:
-            lines.append(current)
-            current = ch
-            units = u
-        else:
-            current += ch
-            units += u
-    if current:
-        lines.append(current)
-    if len(lines) <= max_lines:
-        return lines
-    # 超出最大行数时，把剩余文字合并到最后一行并加省略号，而不是直接丢弃
-    kept = lines[: max_lines - 1]
-    kept.append(_ellipsize("".join(lines[max_lines - 1:]), max_units - 1))
-    return kept
+    """只按显式 ``\\n`` 换行；没有标记时保持单行，不做自动折行。"""
+    from .text_utils import expand_title_lines
+
+    return expand_title_lines(value)
 
 
 @dataclass

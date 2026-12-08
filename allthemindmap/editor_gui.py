@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import fonts, shapes
 from .plugins import plugin_manager
+from .text_gui import NewlineTextEdit
 
 
 def _preview_pixmap(shape: str, params: dict, width: float, height: float,
@@ -176,8 +177,9 @@ class ShapeDialog(QDialog):
         root.addWidget(scroll, 1)
         title_box = QGroupBox("主题文字", self)
         title_form = QFormLayout(title_box)
-        self.title_edit = QLineEdit(str(getattr(node, "title", "")), self)
+        self.title_edit = NewlineTextEdit(str(getattr(node, "title", "")), self)
         title_form.addRow("主题名称", self.title_edit)
+        title_form.addRow(QLabel("红色小字 \\n = 换行；$\\n = 显示字面量 \\n"))
         self.font_family = str(getattr(node, "font_family", "") or "")
         self.font_combo = QComboBox(self)
         self.font_combo.setMaxVisibleItems(30)
