@@ -747,6 +747,31 @@ def _highlight_specs(cfg: dict) -> list[dict]:
     return [item for item in (cfg.get("highlights") or []) if isinstance(item, dict)]
 
 
+def _group_specs(cfg: dict) -> list[dict]:
+    return [item for item in (cfg.get("groups") or []) if isinstance(item, dict)]
+
+
+def _subtree_ids(doc: MapDocument, root_id: str) -> set[str]:
+    for node in doc.root.walk():
+        if node.id == root_id:
+            return {item.id for item in node.walk()}
+    return set()
+
+
+def _group_for_edge(edge, groups: list[dict], doc: MapDocument) -> dict | None:
+    matches: list[tuple[int, dict]] = []
+    for group in groups:
+        ids = _subtree_ids(doc, str(group.get("root") or ""))
+        if edge.child_id not in ids:
+            continue
+        if str(group.get("scope") or "subtree") == "branch" and edge.child_id != str(group.get("root")):
+            continue
+        matches.append((len(ids), group))
+    if not matches:
+        return None
+    return min(matches, key=lambda item: item[0])[1]
+
+
 def _render_rect(doc: MapDocument, result: LayoutResult, cfg: dict,
                  datasets: list[dict], defs: str = "",
                  extra_legend: list[dict] | None = None) -> str:
@@ -803,6 +828,28 @@ def _render_rect(doc: MapDocument, result: LayoutResult, cfg: dict,
     if defs:
         parts.append(defs)
 
+    # 分组底色
+    for group in _group_specs(cfg):
+        fill = str(group.get("fill") or "")
+        if not fill:
+            continue
+        ids = _subtree_ids(doc, str(group.get("root") or ""))
+        indices = [index for index, item in enumerate(rows) if item.node.id in ids]
+        if not indices:
+            continue
+        y1 = top + min(indices) * row_h - row_h * 0.45
+        y2 = top + max(indices) * row_h + row_h * 0.45
+        if str(group.get("fill_scope") or "labels") == "subtree":
+            root_item = result.by_id.get(str(group.get("root")))
+            x1 = (root_item.x - root_item.w / 2) if root_item else tree_left
+        else:
+            x1 = tree_right - 4.0
+        parts.append(
+            f'<rect x="{x1:.1f}" y="{y1:.1f}" width="{max(2.0, width - x1 - 10):.1f}" '
+            f'height="{max(2.0, y2 - y1):.1f}" fill="{fill}" '
+            f'opacity="{_num(group.get("opacity"), 0.16):.2f}"/>'
+        )
+
     # 高亮带
     for spec in _highlight_specs(cfg):
         target = None
@@ -824,13 +871,17 @@ def _render_rect(doc: MapDocument, result: LayoutResult, cfg: dict,
 
     # 分支
     parts.append('<g id="mm-edges">')
+    groups = _group_specs(cfg)
     for edge in result.edges:
         style = edge.style or EdgeStyle()
+        group = _group_for_edge(edge, groups, doc)
+        stroke = str(group.get("color") or "") if group else ""
+        line_width = _num(group.get("width"), 0.0) if group else 0.0
         dash = f' stroke-dasharray="{style.dasharray}"' if style.dasharray else ""
         parts.append(
             f'<path class="mm-edge" data-parent="{edge.parent_id}" data-child="{edge.child_id}" '
-            f'd="{edge.path}" fill="none" stroke="{style.color or edge.color}" '
-            f'stroke-width="{(style.width if style.width is not None else edge.width):.2f}"{dash}/>'
+            f'd="{edge.path}" fill="none" stroke="{stroke or style.color or edge.color}" '
+            f'stroke-width="{(line_width or (style.width if style.width is not None else edge.width)):.2f}"{dash}/>'
         )
     parts.append('</g>')
 
@@ -1056,6 +1107,33 @@ def _render_polar(doc: MapDocument, result: LayoutResult, cfg: dict,
     if defs:
         parts.append(defs)
 
+    # 分组扇环
+    leaf_angles_all = sorted(
+        result.by_id[leaf_id].meta.get("angle", 0.0)
+        for leaf_id in (extra.get("leaf_ids") or []) if leaf_id in result.by_id
+    )
+    for group in _group_specs(cfg):
+        fill = str(group.get("fill") or "")
+        if not fill or not leaf_angles_all:
+            continue
+        root_item = result.by_id.get(str(group.get("root") or ""))
+        if root_item is None:
+            continue
+        ids = _subtree_ids(doc, str(group.get("root") or ""))
+        indices = [index for index, item in enumerate(rows) if item.node.id in ids]
+        if not indices:
+            continue
+        a1 = leaf_angles_all[min(indices)] - step * 0.45
+        a2 = leaf_angles_all[max(indices)] + step * 0.45
+        if str(group.get("fill_scope") or "labels") == "subtree":
+            r1 = max(4.0, float(root_item.meta.get("radius", 0.0)))
+        else:
+            r1 = max_outer - 85.0
+        parts.append(
+            f'<path d="{_arc_sector(cx, cy, r1, max_outer, a1, a2)}" '
+            f'fill="{fill}" opacity="{_num(group.get("opacity"), 0.16):.2f}"/>'
+        )
+
     # 高亮扇环
     for spec in _highlight_specs(cfg):
         target = None
@@ -1081,13 +1159,17 @@ def _render_polar(doc: MapDocument, result: LayoutResult, cfg: dict,
                      f'fill="{spec.get("color", "#FDE68A")}" opacity="{_num(spec.get("opacity"), 0.25):.2f}"/>')
 
     parts.append('<g id="mm-edges">')
+    groups = _group_specs(cfg)
     for edge in result.edges:
         style = edge.style or EdgeStyle()
+        group = _group_for_edge(edge, groups, doc)
+        stroke = str(group.get("color") or "") if group else ""
+        line_width = _num(group.get("width"), 0.0) if group else 0.0
         dash = f' stroke-dasharray="{style.dasharray}"' if style.dasharray else ""
         parts.append(
             f'<path class="mm-edge" data-parent="{edge.parent_id}" data-child="{edge.child_id}" '
-            f'd="{edge.path}" fill="none" stroke="{style.color or edge.color}" '
-            f'stroke-width="{(style.width if style.width is not None else edge.width):.2f}"{dash}/>'
+            f'd="{edge.path}" fill="none" stroke="{stroke or style.color or edge.color}" '
+            f'stroke-width="{(line_width or (style.width if style.width is not None else edge.width)):.2f}"{dash}/>'
         )
     parts.append('</g>')
 

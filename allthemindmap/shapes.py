@@ -19,7 +19,7 @@ PARAM_KEYS = (
 )
 
 SHAPES = ("rect", "round", "ellipse", "diamond", "triangle", "hexagon",
-          "polygon", "star", "pen")
+          "polygon", "star", "pen", "none")
 
 SHAPE_LABELS = {
     "rect": "矩形",
@@ -31,6 +31,7 @@ SHAPE_LABELS = {
     "polygon": "多边形",
     "star": "多角星",
     "pen": "钢笔曲线",
+    "none": "无形状文字",
 }
 
 _ALIASES = {
@@ -44,6 +45,8 @@ _ALIASES = {
     "multipolygon": "polygon",
     "path": "pen",
     "dot": "ellipse",
+    "text": "none",
+    "plain": "none",
 }
 
 _NUMERIC = {"width", "height", "radius", "side", "outer_radius",
@@ -304,6 +307,9 @@ def markup(shape: str, params: dict[str, Any], x: float, y: float, w: float, h: 
         common += f' stroke-dasharray={quoteattr(dasharray)}'
     if opacity is not None:
         common += f' opacity="{opacity:.2f}"'
+    if shape == "none":
+        return (f'<path d="M {x:.1f} {y + h:.1f} L {x + w:.1f} {y + h:.1f}" '
+                f'fill="none" stroke={quoteattr(border)} stroke-width="{stroke_width:.2f}"/>')
     if shape == "ellipse":
         return (f'<ellipse cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" '
                 f'rx="{w / 2:.1f}" ry="{h / 2:.1f}" {common}/>')

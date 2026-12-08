@@ -212,8 +212,24 @@ def layout(root: MindNode, gap_x: float = 66.0, gap_y: float = 20.0,
     return finalize(result, edge_routing)
 
 
+def _inline_shape(item: LaidNode) -> bool:
+    shape = str(getattr(item.node, "shape", "") or getattr(item.style, "shape", "")).lower()
+    return shape in {"none", "text"}
+
+
 def edge_path(parent: LaidNode, child: LaidNode, routing: str = "bezier") -> str:
     """按当前节点矩形生成连线路径；支持贝塞尔与直角折线。"""
+    child_inline = _inline_shape(child)
+    parent_inline = _inline_shape(parent)
+    if child_inline or parent_inline:
+        side = child.side or (1 if child.x >= parent.x else -1)
+        sx = parent.x + (0 if parent_inline else side * parent.w / 2)
+        sy = parent.y + (parent.h / 2 if parent_inline else 0)
+        ex = child.x if child_inline else child.x - side * child.w / 2
+        ey = child.y + (child.h / 2 if child_inline else 0)
+        bend = (ex - sx) * 0.55
+        return (f"M {sx:.1f} {sy:.1f} C {sx + bend:.1f} {sy:.1f}, "
+                f"{ex - bend:.1f} {ey:.1f}, {ex:.1f} {ey:.1f}")
     if routing == "orthogonal":
         if abs(child.x - parent.x) >= abs(child.y - parent.y):
             side = 1 if child.x >= parent.x else -1

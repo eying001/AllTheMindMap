@@ -169,6 +169,8 @@ class PhyloPlugin(FormatPlugin, ThemePlugin):
     branch: dict = field(default_factory=dict)
     #: 分支样式规则 [{"when": {...}, "color": ..., "width": ..., "dasharray": ...}]
     branch_rules: list[dict] = field(default_factory=list)
+    #: 可视分组 [{"id","label","root","color","width","fill","opacity","scope"}]
+    groups: list[dict] = field(default_factory=list)
     #: 进化枝高亮带 [{"match": {...}, "color": "#..", "opacity": 0.12}]
     highlights: list[dict] = field(default_factory=list)
     #: 比例尺 {"show": true, "length": 0.1, "label": "0.1"}

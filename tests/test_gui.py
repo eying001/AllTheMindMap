@@ -311,6 +311,9 @@ class CanvasInteractionTests(unittest.TestCase):
         window = MainWindow()
         window.open_file(str(ROOT / "tests" / "samples" / "sample.opml"))
         dialog = PhyloDialog(window, plugin)
+        self.assertFalse(dialog.tree_mode)
+        self.assertFalse(dialog.scroll.isEnabled())
+        self.assertFalse(dialog.disable_buttons[0].isEnabled())
         self.assertLessEqual(dialog.height(), 620)
         self.assertLessEqual(dialog.minimumWidth(), 420)
         self.assertLessEqual(dialog.minimumHeight(), 320)
@@ -321,6 +324,8 @@ class CanvasInteractionTests(unittest.TestCase):
         self.assertEqual(dialog.scroll.horizontalScrollBarPolicy(),
                          Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.assertTrue(dialog.action_bar.isVisible())
+        self.assertTrue(dialog.mode_warning.isVisible())
+        self.assertTrue(dialog.close_button.isEnabled())
 
         shape = ShapeDialog(window, window.doc.root.children[0])
         shape.resize(420, 320)

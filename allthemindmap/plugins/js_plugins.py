@@ -126,6 +126,24 @@ class JSPluginBridge(QObject):
     def log(self, text: str) -> None:
         print(f"[JS:{self.plugin.name}] {text}")
 
+    @Slot(str, result=bool)
+    def applyLayout(self, layout_id: str) -> bool:
+        from PySide6.QtWidgets import QApplication
+        from ..layout_types import LAYOUTS
+
+        if layout_id not in LAYOUTS:
+            return False
+        window = QApplication.activeWindow()
+        doc = getattr(window, "doc", None)
+        if doc is None:
+            return False
+        doc.meta["layout_type"] = layout_id
+        if hasattr(window, "modified"):
+            window.modified = True
+        if hasattr(window, "refresh_scene"):
+            window.refresh_scene(fit=True)
+        return True
+
     @Slot(result=str)
     def pluginDir(self) -> str:
         return str(Path(self.plugin.source).parent)

@@ -27,6 +27,11 @@ class PhyloVisualMixin:
         combo = QComboBox(self)
         for node_id, title in self._node_choices():
             combo.addItem(title, node_id)
+        selected = list(getattr(self.owner, "selected_ids", []) or [])
+        if selected:
+            index = combo.findData(selected[0])
+            if index >= 0:
+                combo.setCurrentIndex(index)
         return combo
 
     def _color_button(self, color: str, setter) -> QPushButton:
@@ -94,35 +99,171 @@ class PhyloVisualMixin:
         self._refresh_node_rules()
         return page
 
-    def _build_branch_tab(self) -> QWidget:
+    def _build_group_tab(self) -> QWidget:
         page = QWidget(self)
         layout = QVBoxLayout(page)
         form = QFormLayout()
-        self.branch_key = QLineEdit("group", page)
-        self.branch_value = QLineEdit(page)
-        self.branch_color = "#DC2626"
-        self.branch_width = QDoubleSpinBox(page)
-        self.branch_width.setRange(0.5, 12)
-        self.branch_width.setValue(2.4)
-        form.addRow("注释字段 / 值", self._row(self.branch_key, self.branch_value))
-        form.addRow("颜色 / 线宽", self._row(
-            self._color_button(self.branch_color, lambda v: setattr(self, "branch_color", v)),
-            self.branch_width,
-        ))
+        self.group_node_combo = self._make_node_combo()
+        form.addRow("选中节点", self.group_node_combo)
+        create = QPushButton("将选中节点及其子分支创建为组", page)
+        create.clicked.connect(self._create_group)
+        form.addRow(create)
+        self.group_combo = QComboBox(page)
+        self.group_combo.currentIndexChanged.connect(self._load_group)
+        form.addRow("已有组", self.group_combo)
+        self.group_label = QLineEdit(page)
+        self.group_label.setPlaceholderText("组名")
+        form.addRow("组名", self.group_label)
+        self.group_color = "#DC2626"
+        self.group_color_button = self._color_button(
+            self.group_color, lambda value: setattr(self, "group_color", value)
+        )
+        self.group_width = QDoubleSpinBox(page)
+        self.group_width.setRange(0.5, 12)
+        self.group_width.setValue(2.4)
+        form.addRow("分支颜色 / 线宽", self._row(self.group_color_button, self.group_width))
+        self.group_scope = QComboBox(page)
+        self.group_scope.addItem("整组（含子分支到叶）", "subtree")
+        self.group_scope.addItem("仅选中分支（不含子分支）", "branch")
+        form.addRow("分支作用范围", self.group_scope)
+        self.group_fill = "#FDE68A"
+        self.group_fill_button = self._color_button(
+            self.group_fill, lambda value: setattr(self, "group_fill", value)
+        )
+        self.group_opacity = QDoubleSpinBox(page)
+        self.group_opacity.setRange(0.0, 1.0)
+        self.group_opacity.setSingleStep(0.05)
+        self.group_opacity.setValue(0.16)
+        form.addRow("底色 / 透明度", self._row(self.group_fill_button, self.group_opacity))
+        self.group_fill_scope = QComboBox(page)
+        self.group_fill_scope.addItem("仅覆盖叶名", "labels")
+        self.group_fill_scope.addItem("从根到叶覆盖", "subtree")
+        form.addRow("底色覆盖范围", self.group_fill_scope)
         layout.addLayout(form)
         buttons = QHBoxLayout()
-        add = QPushButton("添加分支颜色规则", page)
-        remove = QPushButton("删除选中", page)
-        add.clicked.connect(self._add_branch_rule)
-        remove.clicked.connect(self._remove_branch_rule)
-        buttons.addWidget(add)
-        buttons.addWidget(remove)
+        apply_button = QPushButton("保存组设置", page)
+        remove_button = QPushButton("删除当前组", page)
+        apply_button.clicked.connect(self._apply_group)
+        remove_button.clicked.connect(self._remove_group)
+        buttons.addWidget(apply_button)
+        buttons.addWidget(remove_button)
         layout.addLayout(buttons)
-        self.branch_rule_list = QListWidget(page)
-        self.branch_rule_list.setMinimumHeight(90)
-        layout.addWidget(self.branch_rule_list)
-        self._refresh_branch_rules()
+        self.group_apply_button = apply_button
+        self.group_remove_button = remove_button
+        self.group_controls = [
+            self.group_combo, self.group_label, self.group_color_button,
+            self.group_width, self.group_scope, self.group_fill_button,
+            self.group_opacity, self.group_fill_scope,
+            self.group_apply_button, self.group_remove_button,
+        ]
+        self.group_list = QListWidget(page)
+        self.group_list.setMinimumHeight(80)
+        self.group_list.currentRowChanged.connect(self._select_group_row)
+        layout.addWidget(self.group_list)
+        self._refresh_groups()
         return page
+
+    def _select_group_row(self, row: int) -> None:
+        if 0 <= row < self.group_combo.count():
+            self.group_combo.setCurrentIndex(row)
+
+    def _refresh_groups(self, select_id: str | None = None) -> None:
+        if not hasattr(self, "group_combo"):
+            return
+        self.group_combo.blockSignals(True)
+        self.group_combo.clear()
+        for group in self.group_items:
+            self.group_combo.addItem(str(group.get("label") or group.get("root") or "组"), str(group.get("id") or ""))
+        if select_id:
+            index = self.group_combo.findData(select_id)
+            if index >= 0:
+                self.group_combo.setCurrentIndex(index)
+        self.group_combo.blockSignals(False)
+        self.group_list.clear()
+        for group in self.group_items:
+            self.group_list.addItem(
+                f"{group.get('label', '组')} · {group.get('scope', 'subtree')} · {group.get('color', '')}"
+            )
+        has_group = bool(self.group_items)
+        for widget in getattr(self, "group_controls", []):
+            widget.setEnabled(has_group)
+        self._load_group()
+
+    def _current_group(self) -> dict | None:
+        if not hasattr(self, "group_combo") or self.group_combo.count() == 0:
+            return None
+        group_id = self.group_combo.currentData()
+        for group in self.group_items:
+            if str(group.get("id")) == str(group_id):
+                return group
+        return None
+
+    def _load_group(self) -> None:
+        group = self._current_group()
+        if group is None:
+            return
+        self.group_label.setText(str(group.get("label") or ""))
+        self.group_color = str(group.get("color") or "#DC2626")
+        self.group_fill = str(group.get("fill") or "#FDE68A")
+        self.group_width.setValue(float(group.get("width") or 2.4))
+        self.group_opacity.setValue(float(group.get("opacity") or 0.16))
+        scope = str(group.get("scope") or "subtree")
+        self.group_scope.setCurrentIndex(max(0, self.group_scope.findData(scope)))
+        fill_scope = str(group.get("fill_scope") or "labels")
+        self.group_fill_scope.setCurrentIndex(max(0, self.group_fill_scope.findData(fill_scope)))
+        for button, color in (
+            (self.group_color_button, self.group_color),
+            (self.group_fill_button, self.group_fill),
+        ):
+            button.setStyleSheet(
+                "QPushButton { background-color: %s; color: white; "
+                "border: 1px solid #64748B; border-radius: 4px; padding: 3px 10px; }"
+                % color
+            )
+
+    def _create_group(self) -> None:
+        node_id = self.group_node_combo.currentData()
+        if not node_id:
+            return
+        title = self.group_node_combo.currentText() or "组"
+        group = {
+            "id": f"group-{len(self.group_items) + 1}",
+            "label": title,
+            "root": str(node_id),
+            "color": self.group_color,
+            "width": self.group_width.value(),
+            "scope": "subtree",
+            "fill": self.group_fill,
+            "opacity": self.group_opacity.value(),
+            "fill_scope": "labels",
+        }
+        self.group_items.append(group)
+        self._refresh_groups(group["id"])
+        self._refresh_visual()
+
+    def _apply_group(self) -> None:
+        group = self._current_group()
+        if group is None:
+            return
+        group.update({
+            "label": self.group_label.text().strip() or group.get("label") or "组",
+            "color": self.group_color,
+            "width": self.group_width.value(),
+            "scope": self.group_scope.currentData(),
+            "fill": self.group_fill,
+            "opacity": self.group_opacity.value(),
+            "fill_scope": self.group_fill_scope.currentData(),
+        })
+        self._refresh_groups(str(group.get("id")))
+        self._refresh_visual()
+
+    def _remove_group(self) -> None:
+        group = self._current_group()
+        if group is None:
+            return
+        self.group_items = [item for item in self.group_items if item is not group]
+        self._refresh_groups()
+        self._refresh_visual()
 
     def _build_highlight_tab(self) -> QWidget:
         page = QWidget(self)
@@ -269,6 +410,7 @@ class PhyloVisualMixin:
         """把可视化列表立即写回插件并重绘，不必先点“应用并刷新”。"""
         self.plugin.annotation_rules = list(self.node_rules)
         self.plugin.branch_rules = list(self.branch_rule_items)
+        self.plugin.groups = list(self.group_items)
         self.plugin.highlights = list(self.highlight_items)
         self.plugin.datasets = list(self.dataset_items)
         legend = dict(self.plugin.legend or {})

@@ -52,7 +52,7 @@ class JSPluginTests(unittest.TestCase):
             plugin.engine.evaluate("api.fs.exists('E:/')").toBool()
         )
         self.assertEqual(
-            plugin.engine.evaluate("api.app.version()").toString(), "0.4.0"
+            plugin.engine.evaluate("api.app.version()").toString(), "0.4.3"
         )
         self.assertTrue(plugin.engine.evaluate("typeof api.http.request").toString() == "function")
         self.assertTrue(plugin.engine.evaluate("typeof api.ui.message").toString() == "function")
@@ -64,6 +64,33 @@ class JSPluginTests(unittest.TestCase):
         self.assertEqual(translation_manager.resolve_locale("de-DE"), "en-US")
         self.assertIn(translation_manager.resolve_locale("system"),
                       {code for code, _ in translation_manager.available()})
+
+    def test_layout_engine_has_all_layouts(self) -> None:
+        from allthemindmap.layout_types import LAYOUTS, layout_document
+        from allthemindmap.model import MapDocument, MindNode
+
+        root = MindNode(title="中心")
+        child = MindNode(title="分支")
+        child.children.append(MindNode(title="子项"))
+        root.children.append(child)
+        doc = MapDocument(root=root, title="布局")
+        for kind in LAYOUTS:
+            doc.meta["layout_type"] = kind
+            result = layout_document(doc)
+            self.assertGreaterEqual(len(result.nodes), 3)
+            self.assertTrue(result.width > 0 and result.height > 0)
+
+    def test_aesthetic_template_pack_switches_exclusive_theme(self) -> None:
+        manager = PluginManager()
+        manager.load_file(
+            ROOT / "examples" / "plugins" / "美学主题模板包.atmmp"
+        )
+        plugin = manager.plugins[0]
+        self.assertEqual(len(manager.themes), 9)
+        self.assertEqual(sum(theme.enabled for theme in manager.themes), 1)
+        plugin.bridge.run("theme-霓虹夜色")
+        enabled = [theme.name for theme in manager.themes if theme.enabled]
+        self.assertEqual(enabled, ["美学主题模板包 · 霓虹夜色"])
 
     def test_js_theme_contribution(self) -> None:
         manager = PluginManager()

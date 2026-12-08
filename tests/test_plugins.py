@@ -63,7 +63,7 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(self.manager.errors, [])
         names = [p.name for p in self.manager.plugins]
         self.assertIn("CSV 大纲格式", names)
-        self.assertIn("极光深色主题", names)
+        self.assertIn("美学主题模板包", names)
         self.assertIn("csv", self.manager.formats)
         self.assertGreaterEqual(len(self.manager.themes), 1)
         aurora = next(t for t in self.manager.themes if "极光" in t.name)
@@ -140,6 +140,7 @@ class PluginTests(unittest.TestCase):
     def test_theme_changes_svg(self) -> None:
         with patch.object(svg_render, "plugin_manager", self.manager):
             self.manager.set_enabled("JS 主题示例", False)
+            self.manager.set_enabled("美学主题模板包 · 极光深色", True)
             svg, result = render_svg(sample_doc())
             self.assertIn("#0F172A", svg)
             self.assertIn("mm-aurora-root", svg)

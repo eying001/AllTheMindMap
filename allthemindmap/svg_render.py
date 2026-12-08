@@ -9,6 +9,7 @@ from xml.sax.saxutils import quoteattr
 
 from . import fonts, images, shapes
 from .layout import LayoutResult, LaidNode, finalize, layout
+from .layout_types import layout_document
 from .model import MapDocument, MindNode
 from .plugins import plugin_manager
 from .plugins.api import EdgeStyle, NodeStyle
@@ -102,10 +103,10 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         # 插件可以提供自己的布局（如自定义树形）；没有插件时始终使用内置思维导图布局
         result = plugin_manager.plugin_layout(doc)
         if result is None:
-            result = layout(doc.root, edge_routing=routing)
+            result = layout_document(doc)
     # 主题插件在渲染前调整样式；返回值与原 result 为同一对象
     plugin_manager.apply_themes(doc, result)
-    if result.extra.get("render") != "phylo":
+    if result.extra.get("render") != "phylo" and not result.extra.get("skip_finalize"):
         # 应用节点手动位置/形状尺寸，并按最终坐标重算连线与画布
         finalize(result, routing)
     if not result.legend:

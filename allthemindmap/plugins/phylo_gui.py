@@ -26,7 +26,11 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         super().__init__(owner)
         self.owner = owner
         self.plugin = plugin
-        self.setWindowTitle(f"进化树工作台 - {plugin.name}")
+        self.tree_mode = self._is_tree_document(getattr(owner, "doc", None))
+        self.setWindowTitle(
+            f"进化树工作台 - {plugin.name}"
+            + ("" if self.tree_mode else "（当前不是进化树）")
+        )
         self.resize(760, 620)
         self.setMinimumSize(420, 320)
         self.setSizeGripEnabled(True)
@@ -36,6 +40,18 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
+        self.mode_warning = QLabel(self)
+        self.mode_warning.setWordWrap(True)
+        self.mode_warning.setStyleSheet(
+            "color:#92400E;background:#FEF3C7;border:1px solid #F59E0B;"
+            "border-radius:4px;padding:6px;"
+        )
+        self.mode_warning.setText(
+            "当前文件不是 Newick/进化树文件。iTOL 工作台的所有设置只对进化树生效，"
+            "对思维导图不生效，因此全部选项已锁定。打开 .nwk / .newick / .tre 后再编辑。"
+        )
+        self.mode_warning.setVisible(not self.tree_mode)
+        root.addWidget(self.mode_warning)
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -90,9 +106,10 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         self.branch_rule_items = [dict(item) for item in (plugin.branch_rules or []) if isinstance(item, dict)]
         self.highlight_items = [dict(item) for item in (plugin.highlights or []) if isinstance(item, dict)]
         self.dataset_items = [dict(item) for item in (plugin.datasets or []) if isinstance(item, dict)]
+        self.group_items = [dict(item) for item in (getattr(plugin, "groups", None) or []) if isinstance(item, dict)]
         self.legend_items_data = [dict(item) for item in ((plugin.legend or {}).get("items") or []) if isinstance(item, dict)]
         self.annotation_tabs.addTab(self._build_node_tab(), "节点样式")
-        self.annotation_tabs.addTab(self._build_branch_tab(), "分支颜色")
+        self.annotation_tabs.addTab(self._build_group_tab(), "分组与分支")
         self.annotation_tabs.addTab(self._build_highlight_tab(), "高亮")
         self.annotation_tabs.addTab(self._build_dataset_tab(), "数据集")
         self.annotation_tabs.addTab(self._build_legend_tab(), "图例")
@@ -144,6 +161,8 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         svg_button = QPushButton("导出 SVG", self.action_bar)
         pdf_button = QPushButton("导出 PDF", self.action_bar)
         close_button = QPushButton("关闭", self.action_bar)
+        self.close_button = close_button
+        self.disable_buttons = (apply_button, save_button, svg_button, pdf_button)
         for button in (apply_button, save_button, svg_button, pdf_button, close_button):
             buttons.addWidget(button)
         root.addWidget(self.action_bar)
@@ -152,7 +171,24 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         svg_button.clicked.connect(self.export_svg)
         pdf_button.clicked.connect(self.export_pdf)
         close_button.clicked.connect(self.accept)
+        self._lock_for_non_tree()
         self.run_diagnostics()
+
+    @staticmethod
+    def _is_tree_document(doc) -> bool:
+        if doc is None:
+            return False
+        if bool((getattr(doc, "meta", None) or {}).get("phylo")):
+            return True
+        source_format = str(getattr(doc, "source_format", "") or "").lower()
+        return source_format in {"nwk", "newick", "tre", "tree", "nhx", "nexus"}
+
+    def _lock_for_non_tree(self) -> None:
+        if self.tree_mode:
+            return
+        self.scroll.setEnabled(False)
+        for button in self.disable_buttons:
+            button.setEnabled(False)
 
     @staticmethod
     def _row(first: QWidget, second: QWidget) -> QWidget:
@@ -176,6 +212,9 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         return value
 
     def apply_settings(self) -> bool:
+        if not self.tree_mode:
+            self.owner.statusBar().showMessage("当前文件不是进化树，iTOL 设置未应用")
+            return False
         rules = list(self.node_rules)
         items = []
         for row in range(self.legend_table.rowCount()):
@@ -212,6 +251,7 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
             self.plugin.labels = {**(self.plugin.labels or {}), "size": self.font_size.value()}
         self.plugin.annotation_rules = rules
         self.plugin.branch_rules = list(self.branch_rule_items)
+        self.plugin.groups = list(self.group_items)
         self.plugin.highlights = list(self.highlight_items)
         self.plugin.datasets = list(self.dataset_items)
         self.plugin.background = self.background_edit.text().strip()
@@ -248,7 +288,7 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         return
 
     def export_svg(self) -> None:
-        if self.owner.doc is None:
+        if self.owner.doc is None or not self.tree_mode:
             return
         path, _ = QFileDialog.getSaveFileName(self, "导出进化树 SVG", "phylo.svg", "SVG (*.svg)")
         if not path:
@@ -258,7 +298,7 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
         self.owner.statusBar().showMessage(f"已导出 SVG：{path}")
 
     def export_pdf(self) -> None:
-        if self.owner.doc is None:
+        if self.owner.doc is None or not self.tree_mode:
             return
         path, _ = QFileDialog.getSaveFileName(self, "导出进化树 PDF", "phylo.pdf", "PDF (*.pdf)")
         if not path:
@@ -271,6 +311,12 @@ class PhyloDialog(PhyloVisualMixin, QDialog):
             QMessageBox.warning(self, "PDF 导出失败", f"{type(exc).__name__}: {exc}")
 
     def run_diagnostics(self) -> None:
+        if not self.tree_mode:
+            self.diagnostics.setPlainText(
+                "当前打开的不是进化树文件，iTOL 工作台不会修改这张思维导图。\n"
+                "打开 .nwk / .newick / .tre 文件后，本页所有选项会自动解锁。"
+            )
+            return
         if self.owner.doc is None:
             self.diagnostics.setPlainText("请先打开一个 Newick 文件。")
             return

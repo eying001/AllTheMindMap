@@ -32,6 +32,7 @@ class ShapeGeometryTests(unittest.TestCase):
                 "width": 140, "height": 100, "smooth": True,
                 "pen_points": [(0.5, 0.02), (0.95, 0.35), (0.8, 0.95), (0.2, 0.9), (0.05, 0.4)],
             },
+            "none": {"width": 120, "height": 60},
         }
         for name in shapes.SHAPES:
             with self.subTest(shape=name):

@@ -418,7 +418,7 @@ class PluginManager:
             if command_id in plugin.bridge.callbacks:
                 plugin.bridge.run(command_id)
                 return
-        from .workflow_gui import WorkflowRunner
+        from ..workflow_gui import WorkflowRunner
 
         WorkflowRunner(owner, plugin, command_id,
                        initial_files=initial_files,
@@ -532,6 +532,9 @@ class PluginManager:
             if plugin.branch_rules:
                 merged.setdefault("branch_rules", [])
                 merged["branch_rules"] = [*merged["branch_rules"], *plugin.branch_rules]
+            if plugin.groups:
+                merged.setdefault("groups", [])
+                merged["groups"] = [*merged["groups"], *plugin.groups]
             if plugin.highlights:
                 merged.setdefault("highlights", [])
                 merged["highlights"] = [*merged["highlights"], *plugin.highlights]

@@ -1,13 +1,17 @@
 """PySide6 图形界面：矢量预览、节点选中、颜色编辑与格式导出。"""
 from __future__ import annotations
 
+import json
 import sys
 import time
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt, QPointF, QSettings, QItemSelectionModel, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QImage, QPainter, QPen
+from PySide6.QtWidgets import QRubberBand
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QGraphicsSvgItem
 from PySide6.QtWidgets import (
@@ -15,8 +19,8 @@ from PySide6.QtWidgets import (
     QFileDialog, QGraphicsItem, QGraphicsRectItem,
     QGraphicsScene, QGraphicsView, QHeaderView,
     QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
-    QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QToolBar, QTreeWidget,
-    QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
+    QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar,
+    QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
 from . import __version__, editing, fonts, images
@@ -36,7 +40,8 @@ class MindMapView(QGraphicsView):
         self.owner = owner
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.mouse_mode = "select"
+        self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self._press_pos: QPointF | None = None
@@ -46,7 +51,29 @@ class MindMapView(QGraphicsView):
         self._drag_snapshot = None
         self._drag_moved = False
         self._last_drag_refresh = 0.0
+        self._rubber_band: QRubberBand | None = None
+        self._rubber_origin: QPointF | None = None
+        self._resize_node = None
+        self._resize_handle = ""
+        self._resize_start_scene: QPointF | None = None
+        self._resize_size = (0.0, 0.0)
+        self._resize_rect = (0.0, 0.0, 0.0, 0.0)
+        self._resize_offsets = (0.0, 0.0)
+        self._resize_snapshot = None
         self.setAcceptDrops(True)
+
+    def set_mouse_mode(self, mode: str) -> None:
+        self.mouse_mode = "hand" if mode == "hand" else "select"
+        if self.mouse_mode == "hand":
+            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.setDragMode(QGraphicsView.DragMode.NoDrag)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.owner.statusBar().showMessage(
+            "手形模式：拖动画布移动视图" if self.mouse_mode == "hand"
+            else "选择模式：拖背景框选，拖节点移动，拖选中框调整大小"
+        )
 
     # ------------------------------ 命中测试 ------------------------------
     def node_at(self, scene_pos: QPointF):
@@ -60,15 +87,107 @@ class MindMapView(QGraphicsView):
         return None
 
     # ------------------------------ 鼠标交互 ------------------------------
+    def _selected_laid(self):
+        if self.owner.doc is None or not self.owner.selected_id:
+            return None
+        if self.owner.layout_result is None:
+            return None
+        return self.owner.layout_result.by_id.get(self.owner.selected_id)
+
+    def _resize_handle_at(self, scene_pos: QPointF) -> str:
+        laid = self._selected_laid()
+        if laid is None:
+            return ""
+        x, y, w, h = laid.rect
+        edge = 8.0
+        nx = (scene_pos.x() - x) / max(1.0, w)
+        ny = (scene_pos.y() - y) / max(1.0, h)
+        inside = -edge <= scene_pos.x() - x <= w + edge and -edge <= scene_pos.y() - y <= h + edge
+        if not inside:
+            return ""
+        left = abs(scene_pos.x() - x) <= edge
+        right = abs(scene_pos.x() - (x + w)) <= edge
+        top = abs(scene_pos.y() - y) <= edge
+        bottom = abs(scene_pos.y() - (y + h)) <= edge
+        if left and top:
+            return "lt"
+        if right and top:
+            return "rt"
+        if left and bottom:
+            return "lb"
+        if right and bottom:
+            return "rb"
+        if left:
+            return "l"
+        if right:
+            return "r"
+        if top:
+            return "t"
+        if bottom:
+            return "b"
+        return ""
+
+    def _begin_rubber_band(self, viewport_pos: QPointF) -> None:
+        if self._rubber_band is None:
+            self._rubber_band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
+        self._rubber_origin = viewport_pos
+        self._rubber_band.setGeometry(QRectF(viewport_pos, viewport_pos).toRect())
+        self._rubber_band.show()
+
+    def _finish_rubber_band(self) -> None:
+        if self._rubber_band is None or self._rubber_origin is None:
+            return
+        rect = self._rubber_band.geometry()
+        self._rubber_band.hide()
+        self._rubber_origin = None
+        if self.owner.layout_result is None:
+            return
+        top_left = self.mapToScene(rect.topLeft())
+        bottom_right = self.mapToScene(rect.bottomRight())
+        area = QRectF(top_left, bottom_right).normalized()
+        hits = []
+        for item in self.owner.layout_result.nodes:
+            if area.intersects(QRectF(*item.rect)):
+                hits.append(item.node)
+        if not hits:
+            self.owner.clear_selection()
+            return
+        for index, node in enumerate(hits):
+            self.owner.select_node(node, additive=index > 0)
+        self.owner.statusBar().showMessage(f"框选了 {len(hits)} 个节点")
+
     def mousePressEvent(self, event) -> None:
         self._press_pos = event.position()
         additive = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        if (event.button() == Qt.MouseButton.LeftButton
-                and not additive
-                and plugin_manager.editor_node_drag() and self.owner.doc is not None):
+        if self.mouse_mode == "hand":
+            super().mousePressEvent(event)
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self.owner.doc is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
+            handle = self._resize_handle_at(scene_pos)
+            if handle and not additive:
+                laid = self._selected_laid()
+                if laid is not None:
+                    self._resize_node = laid.node
+                    self._resize_handle = handle
+                    self._resize_start_scene = scene_pos
+                    self._resize_size = (laid.w, laid.h)
+                    self._resize_rect = laid.rect
+                    self._resize_offsets = (float(laid.node.offset_x or 0.0),
+                                            float(laid.node.offset_y or 0.0))
+                    self._resize_snapshot = deepcopy(self.owner.doc)
+                    self.setCursor(Qt.CursorShape.SizeFDiagCursor
+                                   if handle in {"lt", "rb"} else
+                                   Qt.CursorShape.SizeBDiagCursor
+                                   if handle in {"rt", "lb"} else
+                                   Qt.CursorShape.SizeHorCursor
+                                   if handle in {"l", "r"} else Qt.CursorShape.SizeVerCursor)
+                    return
             node = self.node_at(scene_pos)
             if node is not None:
+                if additive:
+                    self.owner.select_node(node, additive=True)
+                    return
                 self._drag_node = node
                 self._drag_start_scene = scene_pos
                 self._drag_offset = (float(node.offset_x or 0.0),
@@ -76,12 +195,64 @@ class MindMapView(QGraphicsView):
                 self._drag_snapshot = deepcopy(self.owner.doc)
                 self._drag_moved = False
                 self._last_drag_refresh = 0.0
-                self.setDragMode(QGraphicsView.DragMode.NoDrag)
                 self.owner.select_node(node)
                 return
+            if not additive:
+                self.owner.clear_selection()
+            self._begin_rubber_band(event.position())
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._resize_node is not None and self._resize_start_scene is not None:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            delta = scene_pos - self._resize_start_scene
+            if abs(delta.x()) < 1.0 and abs(delta.y()) < 1.0:
+                return
+            start_x, start_y, start_w, start_h = self._resize_rect
+            width, height = self._resize_size
+            # 锚定对边：拖动右边时左边不动，拖左边时右边不动。
+            if "l" in self._resize_handle:
+                width -= delta.x()
+            if "r" in self._resize_handle:
+                width += delta.x()
+            if "t" in self._resize_handle:
+                height -= delta.y()
+            if "b" in self._resize_handle:
+                height += delta.y()
+            width = max(40.0, width)
+            height = max(30.0, height)
+            node = self._resize_node
+            params = dict(node.shape_params or {})
+            params["width"] = width
+            params["height"] = height
+            node.shape_params = params
+            self.owner.refresh_scene()
+
+            # 自动布局可能重新居中节点；用偏移量把未拖动的对边钉住，
+            # 这样鼠标下的那条边会准确跟随指针。
+            laid = (self.owner.layout_result.by_id.get(node.id)
+                    if self.owner.layout_result is not None else None)
+            if laid is not None:
+                nx, ny, nw, nh = laid.rect
+                adjust_x = adjust_y = 0.0
+                if "r" in self._resize_handle:
+                    adjust_x = start_x - nx
+                elif "l" in self._resize_handle:
+                    adjust_x = (start_x + start_w) - (nx + nw)
+                if "b" in self._resize_handle:
+                    adjust_y = start_y - ny
+                elif "t" in self._resize_handle:
+                    adjust_y = (start_y + start_h) - (ny + nh)
+                if abs(adjust_x) > 0.01 or abs(adjust_y) > 0.01:
+                    node.offset_x = float(node.offset_x or 0.0) + adjust_x
+                    node.offset_y = float(node.offset_y or 0.0) + adjust_y
+                    self.owner.refresh_scene()
+            return
+        if self._rubber_band is not None and self._rubber_origin is not None:
+            rect = QRectF(self._rubber_origin, event.position()).normalized()
+            self._rubber_band.setGeometry(rect.toRect())
+            return
         if self._drag_node is not None and self._drag_start_scene is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
             delta = scene_pos - self._drag_start_scene
@@ -98,6 +269,22 @@ class MindMapView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._resize_node is not None:
+            node = self._resize_node
+            self._resize_node = None
+            self._resize_start_scene = None
+            self._resize_handle = ""
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            if self._resize_snapshot is not None:
+                self.owner._push_undo(self._resize_snapshot)
+            self._resize_snapshot = None
+            self.owner.modified = True
+            self.owner.refresh_scene()
+            self.owner.statusBar().showMessage(f"已调整节点大小：{node.title}")
+            return
+        if self._rubber_band is not None and self._rubber_origin is not None:
+            self._finish_rubber_band()
+            return
         if self._drag_node is not None:
             node = self._drag_node
             if self._drag_moved:
@@ -111,7 +298,6 @@ class MindMapView(QGraphicsView):
             self._drag_snapshot = None
             self._drag_moved = False
             self._press_pos = None
-            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
             return
         if (self._press_pos is not None and event.button() == Qt.MouseButton.LeftButton
                 and (event.position() - self._press_pos).manhattanLength() < 5):
@@ -191,6 +377,64 @@ class PluginDropArea(QLabel):
         event.acceptProposedAction()
 
 
+def plugin_readme(plugin) -> str:
+    """读取插件包内的 README.md；没有 Markdown 时返回空串。"""
+    source = Path(getattr(plugin, "source", "") or "")
+    if not source.exists():
+        return ""
+    try:
+        if source.is_dir():
+            candidates = [source / "README.md", source / "readme.md"]
+            candidates.extend(sorted(source.glob("*.md")))
+            for item in candidates:
+                if item.is_file():
+                    return item.read_text(encoding="utf-8-sig", errors="replace")
+            return ""
+        if zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as archive:
+                names = archive.namelist()
+                preferred = ["README.md", "readme.md"]
+                for name in preferred:
+                    if name in names:
+                        return archive.read(name).decode("utf-8-sig", errors="replace")
+                for name in names:
+                    if name.lower().endswith(".md"):
+                        return archive.read(name).decode("utf-8-sig", errors="replace")
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return ""
+    return ""
+
+
+class PluginDetailDialog(QDialog):
+    """插件详情：显示插件包自带的 Markdown 说明。"""
+
+    def __init__(self, plugin, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"插件详情 - {plugin.name}")
+        self.resize(720, 560)
+        layout = QVBoxLayout(self)
+        header = QLabel(
+            f"<b>{plugin.name}</b> &nbsp; v{getattr(plugin, 'version', '')} "
+            f"&nbsp; <span style='color:#64748B'>{getattr(plugin, 'kind', '')}</span>"
+        )
+        header.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(header)
+        browser = QTextBrowser(self)
+        browser.setOpenExternalLinks(False)
+        text = plugin_readme(plugin).strip()
+        if text:
+            if hasattr(browser, "setMarkdown"):
+                browser.setMarkdown(text)
+            else:
+                browser.setPlainText(text)
+        else:
+            browser.setPlainText("插件功能未知")
+        layout.addWidget(browser, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
 class PluginDialog(QDialog):
     """查看插件、加载错误，并临时启用/禁用插件。"""
 
@@ -226,14 +470,19 @@ class PluginDialog(QDialog):
         open_folder_button = QPushButton("打开插件文件夹", self)
         self.uninstall_button = QPushButton("卸载选中插件", self)
         self.uninstall_button.setEnabled(False)
+        self.detail_button = QPushButton("插件详情…", self)
+        self.detail_button.setEnabled(False)
         reload_button = QPushButton("重新加载插件", self)
         buttons.addButton(install_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(open_folder_button, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.addButton(self.detail_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self.uninstall_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(reload_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(self.reject)
         install_button.clicked.connect(self.choose_plugin)
         open_folder_button.clicked.connect(self.open_plugin_folder)
+        self.detail_button.clicked.connect(self.open_detail)
+        self.table.cellDoubleClicked.connect(lambda *_: self.open_detail())
         self.uninstall_button.clicked.connect(self.uninstall_selected_plugin)
         reload_button.clicked.connect(self.reload_plugins)
         self.table.itemSelectionChanged.connect(self._selection_changed)
@@ -261,12 +510,26 @@ class PluginDialog(QDialog):
         )
         self._populating = False
         self.uninstall_button.setEnabled(False)
+        self.detail_button.setEnabled(False)
 
     def _selection_changed(self) -> None:
         row = self.table.currentRow()
-        self.uninstall_button.setEnabled(
-            row >= 0 and self.table.item(row, 1) is not None
-        )
+        has_selection = row >= 0 and self.table.item(row, 1) is not None
+        self.uninstall_button.setEnabled(has_selection)
+        self.detail_button.setEnabled(has_selection)
+
+    def open_detail(self) -> None:
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        name_item = self.table.item(row, 1)
+        if name_item is None:
+            return
+        plugin = plugin_manager.find(name_item.text())
+        if plugin is None:
+            QMessageBox.warning(self, "插件详情", f"未找到插件：{name_item.text()}")
+            return
+        PluginDetailDialog(plugin, self).exec()
 
     def open_plugin_folder(self) -> None:
         folders = plugin_manager.plugin_dirs()
@@ -407,6 +670,53 @@ def apply_disabled_plugins() -> None:
 
 
 
+class OutlineTree(QTreeWidget):
+    """左侧大纲：支持把节点及其整个子树拖到另一个节点下面。"""
+
+    def __init__(self, owner: "MainWindow") -> None:
+        super().__init__(owner)
+        self.owner = owner
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+
+    def dropEvent(self, event) -> None:
+        target_item = self.itemAt(event.position().toPoint())
+        selected = self.selectedItems()
+        if not selected:
+            return
+        source_item = selected[0]
+        source_id = str(source_item.data(0, Qt.ItemDataRole.UserRole + 1))
+        doc = self.owner.doc
+        if doc is None:
+            return
+        source = doc.find(source_id)
+        if source is None or source is doc.root:
+            event.ignore()
+            return
+        target = doc.root
+        if target_item is not None:
+            target_id = str(target_item.data(0, Qt.ItemDataRole.UserRole + 1))
+            target = doc.find(target_id) or doc.root
+        if target is source or source in list(target.walk()):
+            event.ignore()
+            return
+        self.owner._push_undo()
+        if not editing.move_under(doc, source, target):
+            event.ignore()
+            return
+        self.owner.modified = True
+        self.owner.populate_tree()
+        self.owner.refresh_scene()
+        self.owner.select_node(source)
+        self.owner.statusBar().showMessage(
+            f"已将「{source.title}」移动到「{target.title}」下面"
+        )
+        event.acceptProposedAction()
+
+
 class DocumentTab(QWidget):
     """一个打开文件的独立工作区：画布、大纲、撤销栈与文档状态。"""
 
@@ -430,7 +740,7 @@ class DocumentTab(QWidget):
         self.scene.setBackgroundBrush(QColor("#FAFBFD"))
         self.view = MindMapView(owner)
         self.view.setScene(self.scene)
-        self.tree = QTreeWidget(self)
+        self.tree = OutlineTree(owner)
         self.tree.setHeaderLabels(["主题", "ID"])
         self.tree.setColumnWidth(0, 175)
         self.tree.setColumnWidth(1, 72)
@@ -445,7 +755,7 @@ class DocumentTab(QWidget):
         left = QWidget(splitter)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(6, 6, 0, 6)
-        left_layout.addWidget(QLabel("主题大纲（点击定位节点）"))
+        left_layout.addWidget(QLabel("主题大纲（点击定位，拖拽调整父子层级）"))
         left_layout.addWidget(self.tree)
         splitter.addWidget(left)
         splitter.addWidget(self.view)
@@ -465,6 +775,7 @@ class MainWindow(QMainWindow):
         fonts.ensure_bundled_font()
         self._updating_tree = False
         self._suppress_undo = False
+        self.current_mouse_mode = "select"
         apply_disabled_plugins()
         if getattr(plugin_manager, "js_deferred", False):
             plugin_manager.load_all(force=True)
@@ -646,6 +957,7 @@ class MainWindow(QMainWindow):
             self.empty_hint.hide()
         index = self.tabs.addTab(tab, "未命名")
         self.tabs.setCurrentIndex(index)
+        tab.view.set_mouse_mode(getattr(self, "current_mouse_mode", "select"))
         self._update_tab_title(tab)
         return tab
 
@@ -779,7 +1091,7 @@ class MainWindow(QMainWindow):
             ("重做", "Ctrl+Y", self.redo),
             ("保存", "Ctrl+S", self.action_save),
             ("导出…", "Ctrl+Shift+S", self.action_export),
-            ("适应窗口", "F5", self.action_fit),
+            ("适应窗口", "Ctrl+0", self.action_fit),
             ("放大", "Ctrl++", self.action_zoom_in),
             ("缩小", "Ctrl+-", self.action_zoom_out),
         ]
@@ -788,6 +1100,28 @@ class MainWindow(QMainWindow):
             act.setShortcut(shortcut)
             act.triggered.connect(slot)
             toolbar.addAction(act)
+            if text == "适应窗口":
+                self.fit_action = act
+        toolbar.addSeparator()
+        self.mouse_mode_group = QActionGroup(self)
+        self.select_mode_action = QAction("选择", self)
+        self.select_mode_action.setCheckable(True)
+        self.select_mode_action.setChecked(True)
+        self.select_mode_action.setShortcut("Ctrl+V")
+        self.select_mode_action.triggered.connect(lambda: self.set_mouse_mode("select"))
+        self.hand_mode_action = QAction("手形", self)
+        self.hand_mode_action.setCheckable(True)
+        self.hand_mode_action.setShortcut("Ctrl+H")
+        self.hand_mode_action.triggered.connect(lambda: self.set_mouse_mode("hand"))
+        self.toggle_mode_action = QAction("切换鼠标模式", self)
+        self.toggle_mode_action.setShortcut("Ctrl+M")
+        self.toggle_mode_action.setToolTip("快捷键 Ctrl+M：在选择与手形之间快速切换")
+        self.toggle_mode_action.triggered.connect(self.toggle_mouse_mode)
+        self.mouse_mode_group.addAction(self.select_mode_action)
+        self.mouse_mode_group.addAction(self.hand_mode_action)
+        toolbar.addAction(self.select_mode_action)
+        toolbar.addAction(self.hand_mode_action)
+        toolbar.addAction(self.toggle_mode_action)
         toolbar.addSeparator()
         self.fill_button = QAction("填充颜色", self)
         self.fill_button.triggered.connect(lambda: self.edit_color("fill"))
@@ -801,10 +1135,10 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
 
         edit_actions = [
-            ("添加子节点", "Tab", self.add_child),
-            ("添加同级", "Enter", self.add_sibling),
-            ("重命名", "F2", self.rename_selected),
-            ("删除主题", "Delete", self.delete_node),
+            ("添加子节点", "Ctrl+Tab", self.add_child),
+            ("添加同级", "Ctrl+Space", self.add_sibling),
+            ("重命名", "Ctrl+F2", self.rename_selected),
+            ("删除主题", "Ctrl+Delete", self.delete_node),
             ("上移", "Ctrl+Up", lambda: self.move_node(-1)),
             ("下移", "Ctrl+Down", lambda: self.move_node(1)),
         ]
@@ -861,7 +1195,7 @@ class MainWindow(QMainWindow):
 
         help_bar = QToolBar("说明")
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, help_bar)
-        hint = QLabel("  拖入文件快速导入 · 滚轮缩放 · 拖拽平移 · 双击节点重命名 · Tab添加子节点/Enter同级/Delete删除 · Ctrl+S保存回原格式 · .atmmp 插件拖到插件窗口安装")
+        hint = QLabel("  拖入文件快速导入 · 滚轮缩放 · Ctrl+M 切换选择/手形 · Ctrl+Tab 添加子节点 · Ctrl+Space 新建同级 · Ctrl+Delete 删除 · Ctrl+0 适应窗口 · Ctrl+S 保存回原格式")
         help_bar.addWidget(hint)
 
         menu = self.menuBar().addMenu("文件")
@@ -918,7 +1252,8 @@ class MainWindow(QMainWindow):
         self._plugin_actions: list[QAction] = []
         self.sync_plugin_actions()
         about_menu = self.menuBar().addMenu("帮助")
-        about_menu.addAction("关于与支持格式", self.action_about)
+        about_menu.addAction("检查更新…", self.check_updates)
+        about_menu.addAction("关于…", self.action_about)
         self.setStatusBar(QStatusBar())
         self._new_tab()
         self.sync_editor_actions()
@@ -976,7 +1311,8 @@ class MainWindow(QMainWindow):
         images = [p for p in paths if Path(p).suffix.lower() in
                   {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}]
         normal_exts = {".opml", ".xmind", ".mm", ".mmap", ".xmmap",
-                       ".mmat", ".xmmat", ".twdx", ".md", ".markdown"}
+                       ".mmat", ".xmmat", ".twdx", ".md", ".markdown",
+                       ".nwk", ".newick", ".tre", ".tree", ".nhx", ".nexus"}
         documents = [p for p in paths if p not in images and p not in dirs
                      and Path(p).suffix.lower() not in normal_exts]
         candidates: list[tuple[object, str, dict]] = []
@@ -1234,6 +1570,16 @@ class MainWindow(QMainWindow):
         highlight.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
         tab.scene.addItem(highlight)
         tab.highlights.append(highlight)
+        if len(tab.selected_ids) == 1:
+            for hx, hy in (
+                (x - 4, y - 4), (x + w / 2 - 3, y - 4), (x + w + 4, y - 4),
+                (x - 4, y + h / 2 - 3), (x + w + 4, y + h / 2 - 3),
+                (x - 4, y + h + 4), (x + w / 2 - 3, y + h + 4), (x + w + 4, y + h + 4),
+            ):
+                handle = QGraphicsRectItem(QRectF(hx - 3, hy - 3, 7, 7), highlight)
+                handle.setBrush(QColor("#FFFFFF"))
+                handle.setPen(QPen(QColor("#E4572E"), 1.4))
+                handle.setZValue(11)
 
     def _draw_highlights_tab(self, tab: "DocumentTab | None") -> None:
         if tab is None or tab.layout_result is None:
@@ -1618,7 +1964,7 @@ class MainWindow(QMainWindow):
         menu.addAction("打开…", self.action_open)
         menu.addAction("保存", self.action_save)
         menu.addAction("导出…", self.action_export)
-        menu.addAction("适应窗口", self.action_fit)
+        menu.addAction(self.fit_action)
         menu.addSeparator()
         menu.addAction("背景颜色设置…", self.edit_canvas_background)
         return menu
@@ -1881,6 +2227,24 @@ class MainWindow(QMainWindow):
     def action_fit(self) -> None:
         self._fit_tab(self._current_tab())
 
+    def set_mouse_mode(self, mode: str) -> None:
+        mode = "hand" if mode == "hand" else "select"
+        self.current_mouse_mode = mode
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if tab is not None and getattr(tab, "view", None) is not None:
+                tab.view.set_mouse_mode(mode)
+        self.select_mode_action.setChecked(mode == "select")
+        self.hand_mode_action.setChecked(mode == "hand")
+        self.statusBar().showMessage(
+            "手形模式：拖动画布移动视图" if mode == "hand"
+            else "选择模式：拖背景框选、拖节点移动、拖选中框调整大小"
+        )
+
+    def toggle_mouse_mode(self) -> None:
+        current = getattr(self, "current_mouse_mode", "select")
+        self.set_mouse_mode("hand" if current == "select" else "select")
+
     def action_zoom_in(self) -> None:
         if self.view is not None:
             self.view.scale(1.2, 1.2)
@@ -1914,15 +2278,22 @@ class MainWindow(QMainWindow):
             )
             menu.insertAction(self.preferences_action, action)
             self._plugin_actions.append(action)
+        groups: dict[str, QMenu] = {}
         for plugin, command_id, command in plugin_manager.workflow_entries():
             label = str(command.get("title") or command_id)
-            action = QAction(f"{plugin.name} · {label}", self)
+            submenu = groups.get(plugin.name)
+            if submenu is None:
+                submenu = QMenu(plugin.name, self)
+                groups[plugin.name] = submenu
+            action = QAction(label, self)
             action.triggered.connect(
                 lambda checked=False, item=plugin, cid=command_id:
                 self.open_workflow_command(item, cid)
             )
-            menu.insertAction(self.preferences_action, action)
-            self._plugin_actions.append(action)
+            submenu.addAction(action)
+        for submenu in groups.values():
+            menu.insertMenu(self.preferences_action, submenu)
+            self._plugin_actions.append(submenu.menuAction())
         translation_manager.retranslate_widget(self)
         self.sync_editor_actions()
 
@@ -1966,12 +2337,69 @@ class MainWindow(QMainWindow):
             f"{len(plugin_manager.errors)} 条错误"
         )
 
+    @staticmethod
+    def _version_tuple(value: str) -> tuple[int, ...]:
+        parts = []
+        for item in str(value).lstrip("vV").split("."):
+            digits = "".join(ch for ch in item if ch.isdigit())
+            parts.append(int(digits or 0))
+        return tuple(parts)
+
+    def check_updates(self) -> None:
+        if not hasattr(self, "_update_manager"):
+            self._update_manager = QNetworkAccessManager(self)
+        request = QNetworkRequest(QUrl(
+            "https://api.github.com/repos/eying001/AllTheMindMap/releases/latest"
+        ))
+        request.setRawHeader(b"User-Agent", b"AllTheMindMap")
+        request.setRawHeader(b"Accept", b"application/vnd.github+json")
+        self.statusBar().showMessage("正在检查 GitHub 最新版本…")
+        reply = self._update_manager.get(request)
+        self._update_reply = reply
+        reply.finished.connect(lambda: self._finish_update_check(reply))
+
+    def _finish_update_check(self, reply) -> None:
+        try:
+            if reply.error() != QNetworkReply.NetworkError.NoError:
+                self.statusBar().showMessage("检查更新失败")
+                QMessageBox.warning(
+                    self, "检查更新",
+                    f"无法连接 GitHub：{reply.errorString()}",
+                )
+                return
+            data = json.loads(bytes(reply.readAll()).decode("utf-8"))
+            latest = str(data.get("tag_name") or "").lstrip("vV")
+            if not latest:
+                QMessageBox.information(self, "检查更新", "GitHub 上没有可识别的版本号。")
+                return
+            url = str(data.get("html_url") or
+                      "https://github.com/eying001/AllTheMindMap/releases")
+            if self._version_tuple(latest) > self._version_tuple(__version__):
+                QMessageBox.information(
+                    self, "发现新版本",
+                    f"当前版本：{__version__}\n最新版本：{latest}\n\n"
+                    f"下载页面：\n{url}",
+                )
+            else:
+                QMessageBox.information(
+                    self, "检查更新",
+                    f"当前版本：{__version__}\n"
+                    f"GitHub 最新版本：{latest}\n\n当前已经是较新的版本。",
+                )
+        except (ValueError, KeyError, TypeError) as exc:
+            QMessageBox.warning(self, "检查更新", f"解析版本信息失败：{exc}")
+        finally:
+            self.statusBar().showMessage("版本检查完成")
+            reply.deleteLater()
+            if getattr(self, "_update_reply", None) is reply:
+                self._update_reply = None
+
     def action_about(self) -> None:
         QMessageBox.about(
             self, "关于 AllTheMindMap",
             "AllTheMindMap v" + __version__ + "\n\n"
             "支持读取: OPML, XMind, FreeMind(.mm), MindManager(.mmap/.xmmap/.mmat/.xmmat), "
-            "MindMapper(.twdx), Markdown, SVG；安装进化树插件后支持 Newick(.nwk/.newick/.tre)\n"
+            "MindMapper(.twdx), Markdown, SVG\n"
             "支持导出: SVG/PNG/PDF, XMind, OPML, .mm, .mmap/.xmmap/.mmat/.xmmat, .twdx, Markdown\n\n"
             "可新增/删除/重命名/移动主题，修改填充与边框颜色，Ctrl+Z/Y 撤销重做，"
             "Ctrl+S 保存回原格式；SVG 矢量预览可无级缩放。\n"

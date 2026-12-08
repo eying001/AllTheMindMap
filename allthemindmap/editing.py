@@ -37,6 +37,20 @@ def add_sibling(doc: MapDocument, node: MindNode, title: str = "新主题") -> M
     return sibling
 
 
+def move_under(doc: MapDocument, node: MindNode, target: MindNode) -> bool:
+    """把节点及其整个子树移动到 target 下面。"""
+    if node is doc.root or node is target:
+        return False
+    if target is node or target in list(node.walk()):
+        return False
+    parent = parent_of(doc, node)
+    if parent is None:
+        return False
+    parent.children.remove(node)
+    target.children.append(node)
+    return True
+
+
 def delete_node(doc: MapDocument, node: MindNode) -> bool:
     """删除非根节点；成功返回 True。"""
     parent = parent_of(doc, node)
