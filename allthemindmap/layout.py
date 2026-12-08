@@ -195,7 +195,7 @@ def layout(root: MindNode, gap_x: float = 66.0, gap_y: float = 20.0,
 
 def _inline_shape(item: LaidNode) -> bool:
     shape = str(getattr(item.node, "shape", "") or getattr(item.style, "shape", "")).lower()
-    return shape in {"none", "text"}
+    return shape in {"none", "text", "line"}
 
 
 def edge_path(parent: LaidNode, child: LaidNode, routing: str = "bezier") -> str:

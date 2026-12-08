@@ -19,7 +19,7 @@ PARAM_KEYS = (
 )
 
 SHAPES = ("rect", "round", "ellipse", "diamond", "triangle", "hexagon",
-          "polygon", "star", "pen", "none")
+          "polygon", "star", "pen", "none", "line")
 
 SHAPE_LABELS = {
     "rect": "矩形",
@@ -31,7 +31,8 @@ SHAPE_LABELS = {
     "polygon": "多边形",
     "star": "多角星",
     "pen": "钢笔曲线",
-    "none": "无形状文字",
+    "none": "无形状文字（纯文字）",
+    "line": "线段",
 }
 
 _ALIASES = {
@@ -308,6 +309,10 @@ def markup(shape: str, params: dict[str, Any], x: float, y: float, w: float, h: 
     if opacity is not None:
         common += f' opacity="{opacity:.2f}"'
     if shape == "none":
+        # 纯文字：不绘制任何底图
+        return ""
+    if shape == "line":
+        # 线段：使用边框颜色，无填充
         return (f'<path d="M {x:.1f} {y + h:.1f} L {x + w:.1f} {y + h:.1f}" '
                 f'fill="none" stroke={quoteattr(border)} stroke-width="{stroke_width:.2f}"/>')
     if shape == "ellipse":

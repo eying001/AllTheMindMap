@@ -86,7 +86,7 @@ class JSPluginTests(unittest.TestCase):
             ROOT / "examples" / "plugins" / "美学主题模板包.atmmp"
         )
         plugin = manager.plugins[0]
-        self.assertEqual(len(manager.themes), 9)
+        self.assertEqual(len(manager.themes), 10)
         self.assertEqual(sum(theme.enabled for theme in manager.themes), 1)
         plugin.bridge.run("theme-霓虹夜色")
         enabled = [theme.name for theme in manager.themes if theme.enabled]
