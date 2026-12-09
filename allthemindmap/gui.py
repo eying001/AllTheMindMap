@@ -9,7 +9,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt, QPointF, QSettings, QItemSelectionModel, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QImage, QPainter, QPen
+from PySide6.QtGui import (
+    QAction, QActionGroup, QColor, QDesktopServices, QImage, QKeySequence,
+    QPainter, QPen, QShortcut,
+)
 from PySide6.QtWidgets import QRubberBand
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtSvg import QSvgRenderer
@@ -1090,7 +1093,6 @@ class MainWindow(QMainWindow):
             ("撤销", "Ctrl+Z", self.undo),
             ("重做", "Ctrl+Y", self.redo),
             ("保存", "Ctrl+S", self.action_save),
-            ("导出…", "Ctrl+Shift+S", self.action_export),
             ("适应窗口", "Ctrl+0", self.action_fit),
             ("放大", "Ctrl++", self.action_zoom_in),
             ("缩小", "Ctrl+-", self.action_zoom_out),
@@ -1137,16 +1139,22 @@ class MainWindow(QMainWindow):
         edit_actions = [
             ("添加子节点", "Ctrl+Tab", self.add_child),
             ("添加同级", "Ctrl+Space", self.add_sibling),
-            ("重命名", "Ctrl+F2", self.rename_selected),
-            ("删除主题", "Ctrl+Delete", self.delete_node),
-            ("上移", "Ctrl+Up", lambda: self.move_node(-1)),
-            ("下移", "Ctrl+Down", lambda: self.move_node(1)),
         ]
         for text, shortcut, slot in edit_actions:
             act = QAction(text, self)
             act.setShortcut(shortcut)
             act.triggered.connect(slot)
             toolbar.addAction(act)
+        # 这些操作不再占工具栏，但保留快捷键
+        for sequence, slot in (
+            ("Ctrl+Shift+S", self.action_export),
+            ("Ctrl+F2", self.rename_selected),
+            ("Ctrl+Delete", self.delete_node),
+            ("Ctrl+Up", lambda: self.move_node(-1)),
+            ("Ctrl+Down", lambda: self.move_node(1)),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(slot)
 
         self.format_combo = QComboBox()
         self.format_combo.addItems([f for f in WRITABLE if f != "markdown"])
@@ -1929,7 +1937,7 @@ class MainWindow(QMainWindow):
         add_action = (lambda: self.add_child_topic_dialog(node)
                       if plugin_manager.editor_shape_editing()
                       else self.add_child_topic(node))
-        menu.addAction("新建子级主题", add_action)
+        menu.addAction("添加子节点", add_action)
         menu.addSeparator()
         menu.addAction("重命名主题…", lambda: self.rename_node(node))
         menu.addAction("删除主题", self.delete_node)
@@ -1940,7 +1948,7 @@ class MainWindow(QMainWindow):
         add_action = (lambda: self.add_child_topic_dialog(node)
                       if plugin_manager.editor_shape_editing()
                       else self.add_child_topic(node))
-        menu.addAction("新增子级主题", add_action)
+        menu.addAction("添加子节点", add_action)
         menu.addSeparator()
         menu.addAction("文字格式…", self.edit_text_format)
         if plugin_manager.editor_shape_editing():

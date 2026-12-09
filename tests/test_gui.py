@@ -156,12 +156,12 @@ class CanvasInteractionTests(unittest.TestCase):
                           return_value=True):
             menu = window.build_node_context_menu(node)
         text = [action.text() for action in menu.actions()]
-        self.assertIn("新增子级主题", text)
+        self.assertIn("添加子节点", text)
         self.assertIn("文字格式…", text)
         self.assertIn("图形格式…", text)
         self.assertIn("图形颜色", text)
         tree_menu = [action.text() for action in window.build_tree_context_menu(node).actions()]
-        self.assertIn("新建子级主题", tree_menu)
+        self.assertIn("添加子节点", tree_menu)
         background = [action.text() for action in window.build_background_context_menu().actions()]
         self.assertIn("背景颜色设置…", background)
         self.assertIn("打开…", background)

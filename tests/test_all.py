@@ -59,6 +59,24 @@ class ConversionTests(unittest.TestCase):
                         restored = read_document(str(target), dst)
                         self.assertEqual(restored.node_count, EXPECTED_NODES)
 
+    def test_xmind_preserves_layout_and_node_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = sample_doc()
+            doc.meta["layout_type"] = "fishbone"
+            node = doc.root.children[0]
+            node.shape = "line"
+            node.shape_params = {"width": 180, "height": 44}
+            node.offset_x = 18
+            target = Path(tmp) / "preserve.xmind"
+            write_document(doc, str(target), "xmind")
+            restored = read_document(str(target), "xmind")
+            self.assertEqual(restored.meta.get("layout_type"), "fishbone")
+            again = restored.find(node.id)
+            self.assertIsNotNone(again)
+            self.assertEqual(again.shape, "line")
+            self.assertEqual(again.shape_params.get("width"), 180)
+            self.assertEqual(again.offset_x, 18)
+
     def test_opml_without_ids_and_long_text(self) -> None:
         """OPML 没有 id 属性时也必须保证每个主题唯一、全部绘制。"""
         doc = read_document(str(OUT / "sample.opml"))
