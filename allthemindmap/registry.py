@@ -8,7 +8,7 @@ from typing import Callable
 
 from .model import MapDocument
 from . import svg_render
-from .formats import mindmanager, mindmapper, markdown_fmt, outline_fmt, xmind_fmt
+from .formats import generic_tree, mindmanager, mindmapper, markdown_fmt, outline_fmt, xmind_fmt
 from .formats.common import read_bytes
 from .plugins import plugin_manager
 
@@ -67,6 +67,13 @@ FORMATS: dict[str, FormatSpec] = {
     "jpg": FormatSpec("jpg", "JPEG 位图", None, _write_jpg),
     "jpeg": FormatSpec("jpeg", "JPEG 位图", None, _write_jpg),
 }
+
+for _ext, _label in generic_tree.GENERIC_EXTENSIONS.items():
+    FORMATS[_ext] = FormatSpec(
+        _ext, _label,
+        lambda path, ext=_ext: generic_tree.read_generic(path, ext),
+        None,
+    )
 
 #: 启动时加载外部插件；重复调用是安全的。
 plugin_manager.load_all()
@@ -132,6 +139,8 @@ FILE_FILTER = file_filter()
 def detect_format(path: str) -> str:
     ext = Path(path).suffix.lower().lstrip(".")
     data = read_bytes(path)
+    if ext in generic_tree.GENERIC_EXTENSIONS:
+        return ext
     # 插件格式优先按扩展名识别；没有扩展名时再交给 sniff 钩子按内容识别
     plugin_spec = plugin_manager.formats.get(ext)
     if plugin_spec is not None and plugin_spec.enabled and plugin_spec.reader:

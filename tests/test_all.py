@@ -37,6 +37,8 @@ class ConversionTests(unittest.TestCase):
     def test_read_every_format(self) -> None:
         for fmt in READABLE:
             path = OUT / f"sample.{fmt}"
+            if not path.exists():
+                continue
             with self.subTest(fmt=fmt):
                 doc = read_document(str(path))
                 self.assertEqual(doc.node_count, EXPECTED_NODES)
@@ -49,7 +51,10 @@ class ConversionTests(unittest.TestCase):
     def test_cross_conversion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for src in READABLE:
-                doc = read_document(str(OUT / f"sample.{src}"))
+                source = OUT / f"sample.{src}"
+                if not source.exists():
+                    continue
+                doc = read_document(str(source))
                 for dst in WRITABLE:
                     if dst not in READABLE:  # PDF 等只写格式不参与回读
                         continue
@@ -76,6 +81,20 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(again.shape, "line")
             self.assertEqual(again.shape_params.get("width"), 180)
             self.assertEqual(again.offset_x, 18)
+
+    def test_experimental_mindmap_formats(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = {"root": {"title": "中心", "children": [
+                {"title": "分支一"}, {"title": "分支二", "children": [{"title": "叶子"}]}
+            ]}}
+            for ext in ("mmas", "emmx", "emmo", "mindnode", "gmind", "pos", "km"):
+                target = Path(tmp) / f"sample.{ext}"
+                target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                doc = read_document(str(target))
+                self.assertEqual(doc.root.title, "中心")
+                self.assertEqual(len(doc.root.children), 2)
 
     def test_opml_without_ids_and_long_text(self) -> None:
         """OPML 没有 id 属性时也必须保证每个主题唯一、全部绘制。"""

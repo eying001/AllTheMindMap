@@ -34,6 +34,7 @@ class ShapeGeometryTests(unittest.TestCase):
             },
             "none": {"width": 120, "height": 60},
             "line": {"width": 120, "height": 60},
+            "image": {"width": 120, "height": 60},
         }
         for name in shapes.SHAPES:
             with self.subTest(shape=name):

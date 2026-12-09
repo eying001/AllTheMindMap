@@ -8,7 +8,7 @@
 
 ## 功能
 
-- 读取：`opml`、`xmind`（新版 `content.json` 与旧版 `content.xml`）、`mm`（FreeMind/Freeplane）、`mmap`、`xmmap`、`mmat`、`xmmat`（MindManager 家族）、`twdx`（MindMapper）、`md`/`markdown`、`svg`。
+- 读取：`opml`、`xmind`（新版 `content.json` 与旧版 `content.xml`）、`mm`（FreeMind/Freeplane）、`mmap`、`xmmap`、`mmat`、`xmmat`（MindManager 家族）、`twdx`（MindMapper）、`md`/`markdown`、`svg`，以及实验性 `mmas`、`emmx`、`emmo`、`mindnode`、`gmind`、`pos`、`km`。
 - 导出：`svg`、`pdf`（矢量）、`png`（仅图形界面菜单）、`xmind`、`opml`、`mm`、`mmap`、`xmmap`、`mmat`、`xmmat`、`twdx`、`md`。
 - **新建空白导图**：`Ctrl+N` 新建空白树状图，默认保存为 OPML；首次 `Ctrl+S` 直接弹出 `.opml` 保存对话框。
 - **多文件选项卡**：每个打开的文件独立标签页，画布、大纲、选择、撤销栈互不干扰；可关闭/切换/重复打开聚焦原标签（`Ctrl+W` 关闭当前标签）。
@@ -80,6 +80,10 @@ F2     重命名主题      Ctrl+↑/↓ 上移/下移      Ctrl+Z/Y 撤销/重�
 | `.xmmap` | MindManager XML | 同 MindManager XML 树 | 明文 XML |
 | `.mmat` / `.xmmat` | MindManager 模板 | 同上 | 模板结构（ZIP / 明文 XML） |
 | `.twdx` | MindMapper | 通用 XML 主题树识别 | XML `Topic` 树 |
+| `.mmas` / `.emmx` / `.emmo` | MindMaster / 亿图 | ZIP/JSON/XML 多路识别（实验性） | 不支持 |
+| `.mindnode` | MindNode | ZIP/plist/JSON 多路识别（实验性） | 不支持 |
+| `.gmind` | GitMind | JSON 主题树识别（实验性） | 不支持 |
+| `.pos` / `.km` | POS / KityMinder | JSON/XML/缩进文本识别（实验性） | 不支持 |
 | `.md` / `.markdown` | Markdown | 标题 + 缩进列表 | 标题 + 缩进列表 |
 | `.svg` | 本工具 | 读取内嵌元数据，同步外部改动的颜色 | 纯矢量 SVG |
 

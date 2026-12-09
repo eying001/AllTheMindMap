@@ -2407,7 +2407,8 @@ class MainWindow(QMainWindow):
             self, "关于 AllTheMindMap",
             "AllTheMindMap v" + __version__ + "\n\n"
             "支持读取: OPML, XMind, FreeMind(.mm), MindManager(.mmap/.xmmap/.mmat/.xmmat), "
-            "MindMapper(.twdx), Markdown, SVG\n"
+            "MindMapper(.twdx), Markdown, SVG，"
+            "以及实验性 .mmas/.emmx/.emmo/.mindnode/.gmind/.pos/.km\n"
             "支持导出: SVG/PNG/PDF, XMind, OPML, .mm, .mmap/.xmmap/.mmat/.xmmat, .twdx, Markdown\n\n"
             "可新增/删除/重命名/移动主题，修改填充与边框颜色，Ctrl+Z/Y 撤销重做，"
             "Ctrl+S 保存回原格式；SVG 矢量预览可无级缩放。\n"

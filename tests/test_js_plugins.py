@@ -52,7 +52,7 @@ class JSPluginTests(unittest.TestCase):
             plugin.engine.evaluate("api.fs.exists('E:/')").toBool()
         )
         self.assertEqual(
-            plugin.engine.evaluate("api.app.version()").toString(), "0.4.4"
+            plugin.engine.evaluate("api.app.version()").toString(), "0.5.0"
         )
         self.assertTrue(plugin.engine.evaluate("typeof api.http.request").toString() == "function")
         self.assertTrue(plugin.engine.evaluate("typeof api.ui.message").toString() == "function")

@@ -19,7 +19,7 @@ PARAM_KEYS = (
 )
 
 SHAPES = ("rect", "round", "ellipse", "diamond", "triangle", "hexagon",
-          "polygon", "star", "pen", "none", "line")
+          "polygon", "star", "pen", "none", "line", "image")
 
 SHAPE_LABELS = {
     "rect": "矩形",
@@ -33,6 +33,7 @@ SHAPE_LABELS = {
     "pen": "钢笔曲线",
     "none": "无形状文字（纯文字）",
     "line": "线段",
+    "image": "图片形状",
 }
 
 _ALIASES = {
@@ -108,6 +109,13 @@ def node_box(node: Any, style: Any, default_w: float, default_h: float) -> tuple
     w = width if width and width > 0 else default_w
     h = height if height and height > 0 else default_h
 
+    if shape == "image":
+        if width and height:
+            return max(40.0, w), max(30.0, h)
+        from .images import display_size
+
+        image_w, image_h = display_size(getattr(node, "image", None), 260.0, 180.0)
+        return (max(40.0, image_w or 120.0), max(30.0, image_h or 80.0))
     if shape == "diamond":
         side = _num(spec.get("side"))
         if side and side > 0:  # 边长优先于宽高

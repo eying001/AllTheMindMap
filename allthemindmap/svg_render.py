@@ -22,6 +22,18 @@ def shape_markup(item: LaidNode, x: float, y: float, w: float, h: float,
                  style: NodeStyle, fill_override: str | None = None) -> str:
     """按节点/主题指定的形状生成图形；插件渲染器也可复用。"""
     spec = shapes.resolve(item.node, style)
+    if spec["shape"] == "image":
+        try:
+            uri = images.data_uri(item.node.image)
+        except Exception:  # noqa: BLE001
+            uri = ""
+        if not uri:
+            return ""
+        return (
+            f'<image class="mm-node-image-shape" x="{x:.1f}" y="{y:.1f}" '
+            f'width="{w:.1f}" height="{h:.1f}" preserveAspectRatio="none" '
+            f'href={quoteattr(uri)}/>'
+        )
     if spec["shape"] == "round" and spec.get("radius") is None:
         spec["radius"] = 22 if item.depth == 0 else 9
     stroke_width = style.stroke_width if style.stroke_width is not None else 2.2
@@ -207,7 +219,9 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         )
         if style.extra_svg:
             parts.append(style.extra_svg)
-        if item.image_w and item.image_h and item.node.image:
+        if (item.image_w and item.image_h and item.node.image
+                and shapes.normalize_shape(getattr(item.node, "shape", "") or
+                                            getattr(style, "shape", "")) != "image"):
             try:
                 uri = images.data_uri(item.node.image)
             except Exception:

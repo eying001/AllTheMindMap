@@ -5,18 +5,19 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
-    QSpinBox, QVBoxLayout, QWidget,
+    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from . import fonts, shapes
+from . import fonts, images, shapes
 from .plugins import plugin_manager
 from .text_gui import NewlineTextEdit
 
@@ -159,6 +160,7 @@ class ShapeDialog(QDialog):
         self.setMinimumSize(420, 320)
         self.setSizeGripEnabled(True)
         params = dict(getattr(node, "shape_params", None) or {})
+        self.image_data = dict(getattr(node, "image", None) or {})
         shape = shapes.normalize_shape(getattr(node, "shape", "") or "round")
         allowed = plugin_manager.editor_shapes()
         if shape not in allowed:
@@ -221,9 +223,21 @@ class ShapeDialog(QDialog):
         index = self.shape_combo.findData(shape)
         self.shape_combo.setCurrentIndex(max(0, index))
         shape_form.addRow("类型", self.shape_combo)
+        self.image_shape_button = QPushButton("导入 PNG / SVG 图片作为节点形状…", self)
+        self.image_shape_button.clicked.connect(self._choose_shape_image)
+        shape_form.addRow(self.image_shape_button)
+        self.image_shape_label = QLabel(self)
+        self.image_shape_label.setWordWrap(True)
+        if self.image_data:
+            self.image_shape_label.setText(
+                f"当前图片：{self.image_data.get('name') or '已嵌入图片'} "
+                f"({self.image_data.get('width', '?')}×{self.image_data.get('height', '?')})"
+            )
+        shape_form.addRow(self.image_shape_label)
         content_layout.addWidget(shape_box)
 
         color_box = QGroupBox("背景颜色与渐变", self)
+        self.color_box = color_box
         color_form = QFormLayout(color_box)
         self.fill_color = str(getattr(node, "fill", "") or "")
         self.fill_button = QPushButton(self)
@@ -624,6 +638,9 @@ class ShapeDialog(QDialog):
         }
 
     def _accept(self) -> None:
+        if self._shape() == "image" and not self.image_data:
+            QMessageBox.information(self, "图片形状", "请先导入 PNG 或 SVG 图片。")
+            return
         self.apply()
         self.accept()
 
@@ -672,8 +689,69 @@ class ShapeDialog(QDialog):
             height = height if height > 0 else auto_h
         return width, height
 
+    def _choose_shape_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择节点形状图片", "",
+            "图片 (*.png *.jpg *.jpeg *.webp *.svg);;所有文件 (*.*)",
+        )
+        if not path:
+            return
+        try:
+            self.image_data = images.read_image_file(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导入图片失败", f"{type(exc).__name__}: {exc}")
+            return
+        index = self.shape_combo.findData("image")
+        if index < 0:
+            self.shape_combo.addItem(shapes.SHAPE_LABELS.get("image", "图片形状"), "image")
+            index = self.shape_combo.count() - 1
+        self.shape_combo.setCurrentIndex(index)
+        if self.width_spin.value() <= 0 or self.height_spin.value() <= 0:
+            try:
+                width = float(self.image_data.get("width") or 0)
+                height = float(self.image_data.get("height") or 0)
+            except (TypeError, ValueError):
+                width = height = 0
+            if width > 0 and height > 0:
+                scale = min(240.0 / width, 180.0 / height, 1.0)
+                self.width_spin.setValue(max(40.0, round(width * scale)))
+                self.height_spin.setValue(max(30.0, round(height * scale)))
+        self.image_shape_label.setText(
+            f"当前图片：{self.image_data.get('name') or Path(path).name} "
+            f"({self.image_data.get('width', '?')}×{self.image_data.get('height', '?')})"
+        )
+        self._refresh()
+
+    def _image_preview(self) -> QPixmap:
+        try:
+            data = images.to_bytes(self.image_data)
+        except Exception:  # noqa: BLE001
+            return QPixmap()
+        if not data:
+            return QPixmap()
+        mime = str(self.image_data.get("mime") or "")
+        if "svg" in mime:
+            renderer = QSvgRenderer(QByteArray(data))
+            if renderer.isValid():
+                image = QImage(300, 200, QImage.Format.Format_ARGB32)
+                image.fill(QColor("#FFFFFF"))
+                painter = QPainter(image)
+                renderer.render(painter, QRectF(0, 0, 300, 200))
+                painter.end()
+                return QPixmap.fromImage(image)
+        pixmap = QPixmap()
+        if pixmap.loadFromData(data):
+            return pixmap.scaled(300, 200, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        return QPixmap()
+
     def _refresh(self) -> None:
         shape = self._shape()
+        is_image = shape == "image"
+        self.color_box.setEnabled(not is_image)
+        self.text_color_button.setEnabled(not is_image)
+        self.text_color_default.setEnabled(not is_image)
+        self.image_shape_button.setEnabled(True)
         rows = {
             "radius": self.radius_spin,
             "side": self.side_spin,
@@ -697,6 +775,9 @@ class ShapeDialog(QDialog):
         for key, widget in rows.items():
             self.form.setRowVisible(widget, visible[key])
         self.pen_box.setVisible(shape == "pen")
+        if is_image:
+            self.preview.setPixmap(self._image_preview())
+            return
         width, height = self._current_size()
         preview_params = {**self._params(), **self._gradient_params()}
         preview_fill = self.fill_color
@@ -727,6 +808,7 @@ class ShapeDialog(QDialog):
         self._refresh()
 
     def apply(self) -> None:
+        previous_shape = str(getattr(self.node, "shape", "") or "")
         title = self.title_edit.text().strip() or "主题"
         self.node.title = title
         self.node.font_family = str(self.font_combo.currentData() or "")
@@ -739,7 +821,16 @@ class ShapeDialog(QDialog):
         else:
             self.node.shape = self._shape()
             self.node.shape_params = {**self._params(), **gradient}
-        self.node.fill = self.fill_color
+        if self.node.shape == "image":
+            self.node.image = dict(self.image_data)
+            # 图片形状本身决定颜色，颜色字段不可修改
+            self.node.fill = ""
+            self.node.border = ""
+        else:
+            self.node.fill = self.fill_color
+            if previous_shape == "image" and self.node.shape != "image":
+                # 从图片形状切回普通形状时移除作为底图的图片
+                self.node.image = {}
         canvas_gradient = self._canvas_gradient_params()
         if self.canvas_color or canvas_gradient:
             canvas_meta = {"color": self.canvas_color or "", **canvas_gradient}
