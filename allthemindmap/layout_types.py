@@ -16,7 +16,9 @@ def _measure(node: MindNode, depth: int, gap_x: float, gap_y: float) -> LaidNode
     w = max([60.0, max_units * size + 26.0, 150.0 if depth == 0 else 0.0])
     text_h = len(lines) * (size + 5)
     h = max(30.0, text_h + 14.0)
-    image_w, image_h = display_size(getattr(node, "image", None))
+    image_shape = str(getattr(node, "shape", "") or "").lower() == "image"
+    image_w, image_h = ((0.0, 0.0) if image_shape else
+                        display_size(getattr(node, "image", None)))
     if image_w and image_h:
         w = max(w, image_w + 22.0)
         h = max(h, text_h + image_h + 18.0)

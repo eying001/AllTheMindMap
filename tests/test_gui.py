@@ -339,6 +339,15 @@ class CanvasInteractionTests(unittest.TestCase):
         window.modified = False
         window.close()
 
+    def test_shift_enter_inserts_newline_token(self) -> None:
+        from allthemindmap.text_gui import NewlineTextEdit
+
+        edit = NewlineTextEdit()
+        QTest.keyClick(edit, Qt.Key.Key_Return)
+        self.assertEqual(edit.text(), "")
+        QTest.keyClick(edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(edit.text(), "\\n")
+
     def test_edge_routing_toggle(self) -> None:
         window = MainWindow()
         window.open_file(str(ROOT / "tests" / "samples" / "sample.opml"))

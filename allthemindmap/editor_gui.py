@@ -181,7 +181,7 @@ class ShapeDialog(QDialog):
         title_form = QFormLayout(title_box)
         self.title_edit = NewlineTextEdit(str(getattr(node, "title", "")), self)
         title_form.addRow("主题名称", self.title_edit)
-        title_form.addRow(QLabel("红色小字 \\n = 换行；$\\n = 显示字面量 \\n"))
+        title_form.addRow(QLabel("Shift+Enter 插入 \\n 换行；输入 $\\n 显示字面量 \\n"))
         self.font_family = str(getattr(node, "font_family", "") or "")
         self.font_combo = QComboBox(self)
         self.font_combo.setMaxVisibleItems(30)

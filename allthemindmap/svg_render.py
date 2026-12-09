@@ -254,7 +254,11 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         )
         line_h = font_size + 5
         total_h = len(item.lines) * line_h
-        content_h = total_h + (item.image_h + 9 if item.image_h else 0)
+        image_shape = shapes.normalize_shape(
+            getattr(item.node, "shape", "") or getattr(style, "shape", "")
+        ) == "image"
+        content_h = total_h + (0 if image_shape else
+                               (item.image_h + 9 if item.image_h else 0))
         start_y = item.y - content_h / 2 + line_h / 2
         # QtSvg 对 tspan 支持不完整：每行使用独立 text 元素，保证预览和 PNG 导出一致
         for i, line in enumerate(item.lines):

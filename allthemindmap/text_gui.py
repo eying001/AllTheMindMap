@@ -48,7 +48,7 @@ class NewlineTextEdit(QPlainTextEdit):
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setWordWrapMode(QTextOption.WrapMode.NoWrap)
         self.setTabChangesFocus(True)
-        self.setPlaceholderText("输入 \\n 换行；输入 $\\n 显示字面量 \\n")
+        self.setPlaceholderText("Shift+Enter 插入 \\n 换行；输入 $\\n 显示字面量 \\n")
         self.highlighter = NewlineHighlighter(self.document())
         self.textChanged.connect(self._style_newline_markers)
         self._style_newline_markers()
@@ -86,7 +86,8 @@ class NewlineTextEdit(QPlainTextEdit):
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.insertPlainText("\\n")
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.insertPlainText("\\n")
             return
         super().keyPressEvent(event)
 
@@ -127,7 +128,7 @@ class TextFormatDialog(QDialog):
         if allow_title:
             self.title_edit = NewlineTextEdit(str(getattr(first, "title", "")), self)
             form.addRow("主题内容", self.title_edit)
-            form.addRow(QLabel("红色小字 \\n = 换行；$\\n = 显示字面量 \\n"))
+            form.addRow(QLabel("Shift+Enter 插入 \\n 换行；输入 $\\n 显示字面量 \\n"))
 
         self.font_combo = QComboBox(self)
         self.font_combo.setMaxVisibleItems(30)
