@@ -214,6 +214,35 @@ class ShapeDialog(QDialog):
         title_form.addRow("文字颜色", text_widget)
         content_layout.addWidget(title_box)
 
+        text_pos_box = QGroupBox("文字位置（相对节点框）", self)
+        text_pos_form = QFormLayout(text_pos_box)
+        self.text_dx = QDoubleSpinBox(self)
+        self.text_dx.setRange(-500, 500)
+        self.text_dx.setSuffix(" px")
+        self.text_dx.setValue(float(params.get("text_dx") or 0))
+        self.text_dy = QDoubleSpinBox(self)
+        self.text_dy.setRange(-500, 500)
+        self.text_dy.setSuffix(" px")
+        self.text_dy.setValue(float(params.get("text_dy") or 0))
+        text_pos_form.addRow("偏移 X / Y", self._row(self.text_dx, self.text_dy))
+        self.text_align = str(params.get("text_align") or "center")
+        self.text_valign = str(params.get("text_valign") or "middle")
+        self.text_align_label = QLabel(self)
+        horizontal = QHBoxLayout()
+        for label, value in (("左对齐", "left"), ("居中对齐", "center"), ("右对齐", "right")):
+            button = QPushButton(label, self)
+            button.clicked.connect(lambda _=False, v=value: self._set_text_align(v))
+            horizontal.addWidget(button)
+        vertical = QHBoxLayout()
+        for label, value in (("靠上", "top"), ("上下居中", "middle"), ("靠下", "bottom")):
+            button = QPushButton(label, self)
+            button.clicked.connect(lambda _=False, v=value: self._set_text_valign(v))
+            vertical.addWidget(button)
+        text_pos_form.addRow(horizontal)
+        text_pos_form.addRow(vertical)
+        text_pos_form.addRow(self.text_align_label)
+        content_layout.addWidget(text_pos_box)
+
         shape_box = QGroupBox("形状", self)
         shape_form = QFormLayout(shape_box)
         self.shape_combo = QComboBox(self)
@@ -490,6 +519,15 @@ class ShapeDialog(QDialog):
         self._refresh()
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _row(first: QWidget, second: QWidget) -> QWidget:
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(first)
+        row.addWidget(second)
+        return widget
+
     def _double(self, minimum: float, maximum: float, value, suffix: str) -> QDoubleSpinBox:
         spin = QDoubleSpinBox(self)
         spin.setRange(minimum, maximum)
@@ -722,6 +760,30 @@ class ShapeDialog(QDialog):
         )
         self._refresh()
 
+    def _set_text_align(self, value: str) -> None:
+        self.text_align = value
+        self._sync_text_position_label()
+
+    def _set_text_valign(self, value: str) -> None:
+        self.text_valign = value
+        self._sync_text_position_label()
+
+    def _sync_text_position_label(self) -> None:
+        labels_h = {"left": "左对齐", "center": "居中", "right": "右对齐"}
+        labels_v = {"top": "靠上", "middle": "上下居中", "bottom": "靠下"}
+        self.text_align_label.setText(
+            f"当前：{labels_h.get(self.text_align, '居中')} · "
+            f"{labels_v.get(self.text_valign, '上下居中')}"
+        )
+
+    def _text_params(self) -> dict:
+        return {
+            "text_dx": round(self.text_dx.value(), 2),
+            "text_dy": round(self.text_dy.value(), 2),
+            "text_align": self.text_align,
+            "text_valign": self.text_valign,
+        }
+
     def _image_preview(self) -> QPixmap:
         try:
             data = images.to_bytes(self.image_data)
@@ -747,6 +809,7 @@ class ShapeDialog(QDialog):
 
     def _refresh(self) -> None:
         shape = self._shape()
+        self._sync_text_position_label()
         is_image = shape == "image"
         self.color_box.setEnabled(not is_image)
         self.text_color_button.setEnabled(not is_image)
@@ -805,6 +868,10 @@ class ShapeDialog(QDialog):
                      self.rotation_spin):
             spin.setValue(0)
         self.pen_canvas.clear()
+        self.text_dx.setValue(0)
+        self.text_dy.setValue(0)
+        self.text_align = "center"
+        self.text_valign = "middle"
         self._refresh()
 
     def apply(self) -> None:
@@ -815,12 +882,13 @@ class ShapeDialog(QDialog):
         self.node.font_size = self.font_size.value() or None
         self.node.text_color = self.text_color
         gradient = self._gradient_params()
+        text_params = self._text_params()
         if self._theme_default():
             self.node.shape = ""
-            self.node.shape_params = gradient
+            self.node.shape_params = {**gradient, **text_params}
         else:
             self.node.shape = self._shape()
-            self.node.shape_params = {**self._params(), **gradient}
+            self.node.shape_params = {**self._params(), **gradient, **text_params}
         if self.node.shape == "image":
             self.node.image = dict(self.image_data)
             # 图片形状本身决定颜色，颜色字段不可修改

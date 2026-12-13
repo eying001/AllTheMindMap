@@ -232,7 +232,8 @@ class CanvasInteractionTests(unittest.TestCase):
 
     def test_new_document_defaults_to_opml(self) -> None:
         window = MainWindow()
-        self.assertEqual(window.tabs.count(), 1)
+        self.assertEqual(window.tabs.count(), 0)
+        self.assertFalse(window.empty_hint.isHidden())
         window.new_document()
         self.assertEqual(window.tabs.count(), 1)
         self.assertIsNotNone(window.doc)

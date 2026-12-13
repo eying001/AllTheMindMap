@@ -51,6 +51,34 @@ _DASH_PATTERNS = {
 }
 
 
+def _text_layout(item: LaidNode, line_h: float, total_h: float) -> tuple[float, str, float]:
+    """节点文字在节点框内的对齐方式和自定义偏移。"""
+    params = dict(getattr(item.node, "shape_params", None) or {})
+    try:
+        dx = float(params.get("text_dx") or 0.0)
+        dy = float(params.get("text_dy") or 0.0)
+    except (TypeError, ValueError):
+        dx = dy = 0.0
+    align = str(params.get("text_align") or "center").lower()
+    valign = str(params.get("text_valign") or "middle").lower()
+    if align == "left":
+        x = item.x - item.w / 2 + 8.0
+        anchor = "start"
+    elif align == "right":
+        x = item.x + item.w / 2 - 8.0
+        anchor = "end"
+    else:
+        x = item.x
+        anchor = "middle"
+    if valign == "top":
+        y = item.y - item.h / 2 + 7.0 + line_h / 2
+    elif valign == "bottom":
+        y = item.y + item.h / 2 - 7.0 - total_h + line_h / 2
+    else:
+        y = item.y - total_h / 2 + line_h / 2
+    return x + dx, anchor, y + dy
+
+
 def _edge_dash(kind: str, density: float) -> str:
     pattern = _DASH_PATTERNS.get(str(kind or "").lower())
     if not pattern:
@@ -254,16 +282,12 @@ def render_svg(doc: MapDocument, result: LayoutResult | None = None) -> tuple[st
         )
         line_h = font_size + 5
         total_h = len(item.lines) * line_h
-        image_shape = shapes.normalize_shape(
-            getattr(item.node, "shape", "") or getattr(style, "shape", "")
-        ) == "image"
-        content_h = total_h + (0 if image_shape else
-                               (item.image_h + 9 if item.image_h else 0))
-        start_y = item.y - content_h / 2 + line_h / 2
+        text_x, text_anchor, start_y = _text_layout(item, line_h, total_h)
         # QtSvg 对 tspan 支持不完整：每行使用独立 text 元素，保证预览和 PNG 导出一致
         for i, line in enumerate(item.lines):
             parts.append(
-                f'<text x="{item.x:.1f}" y="{start_y + i * line_h:.1f}" '
+                f'<text x="{text_x:.1f}" y="{start_y + i * line_h:.1f}" '
+                f'style="text-anchor:{text_anchor}" '
                 f'fill={quoteattr(item.text_color)} font-size="{font_size}" '
                 f'font-family={quoteattr(font_family)} font-weight="{font_weight}">'
                 f'{html.escape(line)}</text>'

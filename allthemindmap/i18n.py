@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMenu,
     QMenuBar,
     QTabWidget,
@@ -156,6 +157,21 @@ class TranslationManager(QObject):
             if combo.itemText(index) != translated:
                 combo.setItemText(index, translated)
 
+    def _translate_list(self, widget: QListWidget) -> None:
+        for index in range(widget.count()):
+            item = widget.item(index)
+            if item is None:
+                continue
+            source = item.data(_ITEM_SOURCE_ROLE)
+            if not source:
+                source = item.text()
+                if not source:
+                    continue
+                item.setData(_ITEM_SOURCE_ROLE, source)
+            translated = self.translate(str(source))
+            if item.text() != translated:
+                item.setText(translated)
+
     def _translate_table(self, table: QTableWidget) -> None:
         for column in range(table.columnCount()):
             item = table.horizontalHeaderItem(column)
@@ -229,6 +245,8 @@ class TranslationManager(QObject):
                 self._translate_tabs(widget)
             elif isinstance(widget, QComboBox):
                 self._translate_combo(widget)
+            elif isinstance(widget, QListWidget):
+                self._translate_list(widget)
             elif isinstance(widget, QTableWidget):
                 self._translate_table(widget)
             elif isinstance(widget, QTreeWidget):

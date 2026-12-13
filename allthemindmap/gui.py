@@ -225,6 +225,19 @@ class MindMapView(QGraphicsView):
                 height += delta.y()
             width = max(40.0, width)
             height = max(30.0, height)
+            if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                    and self._resize_handle in {"lt", "rt", "lb", "rb"}):
+                ratio = start_w / max(1.0, start_h)
+                if abs(width - start_w) >= abs((height - start_h) * ratio):
+                    height = width / ratio
+                else:
+                    width = height * ratio
+                if width < 40.0:
+                    width = 40.0
+                    height = width / ratio
+                if height < 30.0:
+                    height = 30.0
+                    width = height * ratio
             node = self._resize_node
             params = dict(node.shape_params or {})
             params["width"] = width
@@ -1263,7 +1276,11 @@ class MainWindow(QMainWindow):
         about_menu.addAction("检查更新…", self.check_updates)
         about_menu.addAction("关于…", self.action_about)
         self.setStatusBar(QStatusBar())
-        self._new_tab()
+        # 启动时不创建空白选项卡，直接显示空状态页
+        self._on_tab_changed(-1)
+        self.empty_hint.setGeometry(self.tabs.rect())
+        self.empty_hint.show()
+        self.empty_hint.raise_()
         self.sync_editor_actions()
 
     # ------------------------------ 文件操作 ------------------------------
